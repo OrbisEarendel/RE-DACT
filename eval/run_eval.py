@@ -317,3 +317,18 @@ def run_eval() -> Dict[str, any]:
             "status": "running",
         },
     }
+
+
+if __name__ == "__main__":
+    evaluation = run_eval()
+    print("\n" + "=" * 60)
+    print("  RE-DACT EVALUATION REPORT")
+    print("=" * 60)
+    print(f"Dataset:       {evaluation['dummy_evaluation']['dataset']}")
+    print(f"Sample Count:  {evaluation['dummy_evaluation']['support']}")
+    avg = evaluation['dummy_evaluation']['average']
+    print(f"Precision:     {avg['precision'] * 100:.1f}%")
+    print(f"Recall:        {avg['recall'] * 100:.1f}%")
+    print(f"F1 Score:      {avg['f1'] * 100:.1f}%")
+    print("=" * 60)
+    print(json.dumps(evaluation, indent=2))

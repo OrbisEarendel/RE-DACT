@@ -27,7 +27,7 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from redact.extract.ocr import to_normalized
 from redact.detect import detect
 from redact.detect.visual import detect_visual_pii
-from policy import policy
+from redact.policy import policy
 from redact.writers.image import redact_image_pipeline, redact_image, _ensure_bgr_image
 from redact.writers.pdf import redact_pdf
 from redact.extract.pdf import to_normalized as pdf_to_normalized
@@ -100,20 +100,30 @@ def process_text(text: str, level: int, enabled_types: set[str] | None) -> tuple
     return res_str.encode("utf-8"), {"before": before_preview, "after": after_preview, "after_full": res_str}
 
 def process_csv(data: bytes, level: int, enabled_types: set[str] | None) -> tuple[bytes, dict]:
+    text = data.decode("utf-8", errors="replace")
+    return process_text(text, level, enabled_types)
 
 
 def process_xlsx(data: bytes, level: int, enabled_types: set[str] | None) -> tuple[bytes, dict]:
-    import io, pandas as pd, openpyxl
-    xl_file = io.BytesIO(data)
-    df = pd.read_excel(xl_file, sheet_name=xls.sheet_names[0])
-    output_bytes = df.to_excel(index=False, engine='openpyxl').encode('utf-8')
-    return output_bytes, {"before": "XLSX file", "after": "XLSX transformed"}
+    import io
+    import openpyxl
 
-    import io, pandas as pd
-    df = pd.read_csv(io.BytesIO(data))
-    # Basic CSV processing - keep data, mark as transformed
-    output_bytes = df.to_csv(index=False).encode('utf-8')
-    return output_bytes, {"before": "CSV file", "after": "CSV transformed"}
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    total_redacted = 0
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for cell in row:
+                if isinstance(cell.value, str) and cell.value.strip():
+                    ents = detect(cell.value, threshold=0.4)
+                    selected = policy.select(ents, level=level, enabled_types=enabled_types)
+                    if selected:
+                        cell.value = apply_transform(cell.value, selected, level=level)
+                        total_redacted += len(selected)
+
+    out_buf = io.BytesIO()
+    wb.save(out_buf)
+    out_bytes = out_buf.getvalue()
+    return out_bytes, {"before": "Excel workbook", "after": f"{total_redacted} cell entities redacted"}
 
 
 
@@ -355,6 +365,8 @@ class RedactHandler(BaseHTTPRequestHandler):
                         subprocess.Popen(["xdg-open", str(out_dir)])
                     elif sys.platform == "darwin":
                         subprocess.Popen(["open", str(out_dir)])
+                    elif sys.platform == "win32":
+                        os.startfile(str(out_dir))
                 except Exception:
                     pass
             self._send_json({})

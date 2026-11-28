@@ -112,7 +112,7 @@ def redact_pdf_pipeline(
     """
     from redact.extract.pdf import to_normalized
     from redact.detect import detect
-    from policy.policy import select
+    from redact.policy.policy import select
 
     if isinstance(pdf, (str, Path)):
         data = Path(pdf).read_bytes()

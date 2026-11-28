@@ -14,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
 from redact.entity import Entity
-from policy.policy import select, describe, canonical, ALL_PII_TYPES, LEVEL_TABLE
+from redact.policy.policy import select, describe, canonical, ALL_PII_TYPES, LEVEL_TABLE
+import policy.policy as shim_policy
 
 
 # ---------------------------------------------------------------------------

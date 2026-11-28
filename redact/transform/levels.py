@@ -12,7 +12,7 @@ from typing import Mapping
 
 from redact.entity import Entity
 from redact.detect import regex_types as T
-from policy.policy import canonical
+from redact.policy.policy import canonical
 
 
 L1_TYPES = {

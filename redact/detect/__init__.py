@@ -8,7 +8,7 @@ Conforms to AGENTS.md section 5:
 from __future__ import annotations
 
 from redact.entity import Entity
-from redact.detect.gliner_ner import detect_gliner
+from redact.detect.gliner_ner import DEFAULT_LABELS, IGNORE_LABELS, detect_gliner
 from redact.detect.merge import merge
 
 from redact.detect.regex_rules import find as find_regex
