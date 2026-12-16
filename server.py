@@ -35,7 +35,7 @@ from redact.entity import Word
 from redact.transform.levels import apply as apply_transform
 
 BASE_DIR = Path(__file__).resolve().parent
-UI_FILE = BASE_DIR / "ui" / "index.html"
+UI_FILE = BASE_DIR / "ui" / "index_v2.html"
 DEFAULT_OUTPUT_DIR = Path.home() / "Desktop" / "REDACT_Outputs"
 if not DEFAULT_OUTPUT_DIR.parent.exists():
     DEFAULT_OUTPUT_DIR = BASE_DIR / "outputs"
@@ -226,6 +226,19 @@ class RedactHandler(BaseHTTPRequestHandler):
                 self.send_error(404, "UI file not found")
                 return
             content = UI_FILE.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+            return
+
+        if path in ("/v2", "/ui/index_v2.html"):
+            v2_file = BASE_DIR / "ui" / "index_v2.html"
+            if not v2_file.exists():
+                self.send_error(404, "UI v2 file not found")
+                return
+            content = v2_file.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(content)))
