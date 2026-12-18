@@ -131,7 +131,7 @@ RE-DACT's policy engine (`policy/policy.py`) is grounded in Indian statutory fra
 RE-DACT processes files in a single unified flow where detection is performed once and all subsequent actions are governed by the selected policy level:
 
 <div align="center">
-  <img src="SystemArchitecture.png" alt="RE-DACT System Architecture" width="100%">
+  <img src="WhatsApp Image 2026-11-17 at 2.00.27 PM.jpeg" alt="RE-DACT System Architecture" width="100%">
 </div>
 
 ---
