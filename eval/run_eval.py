@@ -287,6 +287,7 @@ def run_placeholder_eval() -> Dict[str, any]:
         "our_metrics": None,
         "presidio_baseline": None,
         "comparison": "pending",
+
     }
 
 
@@ -302,18 +303,22 @@ def run_eval() -> Dict[str, any]:
     # If we have dummy metrics, embed them in the placeholder for side-by-side
     if dummy_results["average"]:
         placeholder_results["our_metrics"] = dummy_results["average"]
-        placeholder_results["presidio_baseline"] = {
-            "precision": None,
-            "recall": None,
-            "f1": None,
-        }
+        try:
+            from eval.presidio_baseline import run_presidio_eval, PRESIDIO_AVAILABLE as _pa
+            _pb = run_presidio_eval()
+        except Exception:
+            _pb = None
+            _pa = False
+        placeholder_results["presidio_baseline"] = _pb
+        _presidio_available = _pa
 
     return {
         "dummy_evaluation": dummy_results,
         "public_dataset": placeholder_results,
         "summary": {
             "our_f1": dummy_results["average"]["f1"],
-            "baseline_f1": None,
+            "baseline_f1": (_pb["f1"] if _pb else None),
+            "presidio_available": _presidio_available,
             "status": "running",
         },
     }
@@ -332,3 +337,6 @@ if __name__ == "__main__":
     print(f"F1 Score:      {avg['f1'] * 100:.1f}%")
     print("=" * 60)
     print(json.dumps(evaluation, indent=2))
+
+
+
