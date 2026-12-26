@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RE-DACT®</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root{
+  --bg:#000000;
+  --s1:#0a0a0a;
+  --s2:#121212;
+  --bd:#222222;
+  --bd-hi:#444444;
+  --tx:#ffffff;
+  --tx2:#555555;
+  --tx3:#888888;
+  --ok:#4ade80;
+  --er:#f87171;
+  --ease:cubic-bezier(0.16, 1, 0.3, 1);
+  color-scheme:dark;
+}
+*{box-sizing:border-box;border-radius:0!important}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--tx);font:400 14px/1.5 "Inter",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;min-height:100vh}
+
+/* Top Bar */
+header{
+  position:sticky;top:0;z-index:50;
+  display:grid;grid-template-columns:1fr auto 1fr;align-items:center;
+  padding:20px 36px;background:rgba(0,0,0,0.92);backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--bd);
+}
+.logo{font-weight:700;font-size:15px;letter-spacing:-0.02em;display:flex;align-items:center;gap:10px}
+.logo span{font-size:11px;font-weight:500;color:var(--tx3);letter-spacing:0.08em;text-transform:uppercase}
+.nav-steps{display:flex;gap:32px;align-items:center}
+.nav-step{
+  font-size:12px;font-weight:500;letter-spacing:0.06em;text-transform:uppercase;
+  color:var(--tx2);transition:color .35s var(--ease);cursor:default;
+}
+.nav-step.on{color:var(--tx)}
+.nav-step.done{color:var(--tx3)}
+.status-pill{
+  justify-self:end;display:flex;align-items:center;gap:8px;
+  font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--tx3);
+}
+.status-pill b{width:6px;height:6px;background:var(--ok);display:inline-block}
+.status-pill.off b{background:var(--er)}
+
+/* Main Container */
+main{max-width:1280px;margin:0 auto;padding:48px 36px 96px}
+.screen{animation:framerIn .65s var(--ease) both}
+@keyframes framerIn{
+  from{opacity:0;transform:translateY(18px)}
+  to{opacity:1;transform:translateY(0)}
+}
+
+/* Editorial Typography */
+.eyebrow{font-size:11px;font-weight:500;letter-spacing:0.12em;text-transform:uppercase;color:var(--tx3);margin-bottom:14px}
+h1{font-size:clamp(32px,4.5vw,56px);font-weight:700;letter-spacing:-0.035em;line-height:1.05;margin:0 0 16px}
+.lead{font-size:16px;color:var(--tx3);max-width:58ch;margin:0 0 40px;line-height:1.55}
+
+/* Buttons */
+.btn{
+  appearance:none;background:transparent;color:var(--tx);
+  border:1px solid var(--bd-hi);padding:12px 24px;
+  font:500 12px/1 "Inter",sans-serif;letter-spacing:0.08em;text-transform:uppercase;
+  cursor:pointer;transition:background .3s var(--ease),color .3s var(--ease),border-color .3s var(--ease),transform .2s var(--ease);
+  text-decoration:none;display:inline-flex;align-items:center;gap:8px;
+}
+.btn:hover:not(:disabled){background:var(--tx);color:var(--bg);border-color:var(--tx)}
+.btn:active:not(:disabled){transform:translateY(1px)}
+.btn.p{background:var(--tx);color:var(--bg);border-color:var(--tx)}
+.btn.p:hover:not(:disabled){background:#d4d4d4;border-color:#d4d4d4}
+.btn:disabled{opacity:0.25;cursor:not-allowed}
+.acts{display:flex;justify-content:space-between;align-items:center;margin-top:40px;padding-top:24px;border-top:1px solid var(--bd)}
+
+/* Dropzone */
+.drop{
+  border:1px solid var(--bd);background:var(--s1);padding:72px 32px;
+  text-align:center;transition:border-color .35s var(--ease),background .35s var(--ease);
+  cursor:pointer;
+}
+.drop:hover,.drop.over{border-color:var(--tx);background:var(--s2)}
+.drop.sm{padding:20px 24px;display:flex;justify-content:space-between;align-items:center;text-align:left}
+.drop p{margin:0 0 24px;color:var(--tx3);font-size:14px}
+
+/* File List */
+.list{margin-top:24px;border-top:1px solid var(--bd)}
+.row{
+  display:flex;align-items:center;gap:16px;padding:16px 12px;
+  border-bottom:1px solid var(--bd);transition:background .25s var(--ease),border-color .25s var(--ease);
+}
+.row.pick{cursor:pointer}
+.row.pick:hover{background:var(--s1)}
+.row.pick.on{background:var(--s2);border-bottom-color:var(--tx)}
+.row svg{width:18px;height:18px;stroke:var(--tx3);fill:none;stroke-width:1.5;flex-shrink:0}
+.row .n{flex:1;min-width:0}
+.row .n div{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .n small{color:var(--tx3);font-family:"JetBrains Mono",monospace;font-size:11px}
+.row .x{
+  background:none;border:1px solid transparent;color:var(--tx3);
+  width:28px;height:28px;cursor:pointer;font-size:16px;
+  transition:color .2s,border-color .2s;
+}
+.row .x:hover{color:var(--tx);border-color:var(--bd-hi)}
+.st{font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--tx3);font-family:"JetBrains Mono",monospace}
+.st.ok{color:var(--ok)}.st.er{color:var(--er)}
+
+/* Blacklead-inspired Stacked Level Selector */
+.level-stage{
+  display:grid;grid-template-columns:1fr 1fr;gap:48px;align-items:center;
+  padding:24px 0 36px;border-top:1px solid var(--bd);border-bottom:1px solid var(--bd);
+}
+.level-stack{display:flex;flex-direction:column;gap:4px}
+.lv-item{
+  appearance:none;background:none;border:0;text-align:left;padding:6px 0;
+  font-family:"Inter",sans-serif;font-size:clamp(28px,3.6vw,46px);font-weight:700;
+  letter-spacing:-0.03em;line-height:1.12;color:#3a3a3a;cursor:pointer;
+  transition:color .35s var(--ease),transform .35s var(--ease);
+}
+.lv-item:hover{color:#888888;transform:translateX(8px)}
+.lv-item.on{color:#ffffff;transform:translateX(12px)}
+.level-detail{border-left:1px solid var(--bd);padding-left:36px}
+.level-detail .tag{font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--tx3);margin-bottom:12px}
+.level-detail p{font-size:15px;color:#cccccc;line-height:1.6;margin:0 0 24px}
+
+.ex-box{background:var(--s1);border:1px solid var(--bd);padding:20px;font-family:"JetBrains Mono",monospace;font-size:12px;line-height:1.7}
+.ex-box small{display:block;font-family:"Inter",sans-serif;font-size:10px;letter-spacing:0.1em;text-transform:uppercase;color:var(--tx3);margin-bottom:4px}
+.ex-box p{margin:0 0 14px;color:var(--tx)}
+.ex-box p:last-child{margin:0}
+.ex-box mark{background:#ffffff;color:#000000;padding:1px 5px;font-weight:500}
+
+/* Review Summary */
+.sum{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--bd);border-left:1px solid var(--bd)}
+.sum div{padding:24px;border-right:1px solid var(--bd);border-bottom:1px solid var(--bd);background:var(--s1)}
+.sum dt{font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--tx3);margin-bottom:10px}
+.sum dd{margin:0;font-size:14px;color:var(--tx);line-height:1.5}
+
+/* Progress Bar */
+.bar{height:4px;background:var(--bd);width:100%;margin:24px 0 12px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--tx);transition:width .4s var(--ease)}
+
+/* Preview Grids */
+.cmp,.pv-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:24px}
+.cmp div{border:1px solid var(--bd);padding:18px;font-family:"JetBrains Mono",monospace;font-size:12px;white-space:pre-wrap;max-height:220px;overflow:auto;background:var(--s1)}
+.cmp small{display:block;font-family:"Inter",sans-serif;font-size:10px;letter-spacing:0.1em;text-transform:uppercase;color:var(--tx3);margin-bottom:8px}
+.pv-card{margin-top:24px;border:1px solid var(--bd);background:var(--s1)}
+.pv-grid .pv-card{margin-top:0}
+.pv-head{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid var(--bd);font-size:12px;font-weight:500;letter-spacing:0.04em;text-transform:uppercase}
+.pv-body{padding:16px;display:flex;justify-content:center;align-items:center;background:#050505;min-height:260px}
+.pv-body img{max-width:100%;max-height:560px}
+.pv-body iframe{width:100%;height:580px;border:0;background:#111}
+.pv-body pre{margin:0;width:100%;max-height:460px;overflow:auto;padding:16px;font-family:"JetBrains Mono",monospace;font-size:12px;white-space:pre-wrap;color:#e5e5e5}
+
+/* Notes */
+.note{margin-top:20px;padding:14px 18px;border:1px solid var(--bd);background:var(--s1);font-size:13px;color:var(--tx3)}
+.note.er{border-color:var(--er);color:var(--er)}
+
+@media (max-width:900px){
+  .level-stage,.sum,.cmp,.pv-grid{grid-template-columns:1fr}
+  .level-detail{border-left:0;border-top:1px solid var(--bd);padding-left:0;padding-top:24px}
+  header{grid-template-columns:1fr auto;padding:16px 20px}
+  .nav-steps{display:none}
+  main{padding:32px 20px 64px}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">RE-DACT® <span>OFFLINE ENGINE</span></div>
+  <nav class="nav-steps" id="steps"></nav>
+  <div class="status-pill" id="eng-status"><b></b><span>Checking...</span></div>
+</header>
+<main id="main"></main>
+
+<script>
+const API={
+  async health(){const c=new AbortController();setTimeout(()=>c.abort(),1500);const r=await fetch('/api/health',{signal:c.signal});if(!r.ok)throw 0;return r.json()},
+  async start(files,opt){const f=new FormData();files.forEach(x=>f.append('files',x.file,x.file.name));f.append('options',JSON.stringify(opt));const r=await fetch('/api/jobs',{method:'POST',body:f});if(!r.ok)throw 0;return r.json()},
+  async job(id){const r=await fetch('/api/jobs/'+id);if(!r.ok)throw 0;return r.json()},
+  async save(id){const r=await fetch('/api/jobs/'+id+'/save',{method:'POST'});if(!r.ok)throw 0;return r.json()},
+  async open(id){await fetch('/api/jobs/'+id+'/open',{method:'POST'})}
+};
+
+const LEVELS=[
+  ['L1 Light','Direct identifiers: Names, Aadhaar, PAN, Passport, USN, Phone, Email, Bank accounts, Cards, UPI, Biometric Photos & QR are masked.'],
+  ['L2 Medium','L1 direct identifiers are masked, plus quasi-identifiers are generalised (e.g. age 34 to 30s, dates to month/year, surgeon to Doctor).'],
+  ['L3 Strong','L2 plus location, city, residential address, pin codes and organisational data are redacted or pseudonymised.'],
+  ['L4 Synthetic','Full differential privacy: all sensitive data across L1–L3 are replaced with realistic synthetic values breaking cross-field links.']
+];
+
+const SAMPLE=[
+  ['Dr. Ramesh Patel (age 34)',['[PERSON] (age 34)','Doctor (30s)','Doctor (30s)','Dr. Alok Verma (40s)']],
+  ' at ',
+  ['Apollo Hospital, Bengaluru',['Apollo Hospital, Bengaluru','Apollo Hospital, Bengaluru','[ORGANIZATION], [CITY]','Fortis Clinic, Mysuru']],
+  ' called on ',
+  ['14/08/2023',['14/08/2023','Aug 2023','Aug 2023','19/11/2022']],
+  ' from ',
+  ['9876543210',['XXXXXX3210','XXXXXX3210','XXXXXX3210','9845112233']],
+  ' (Aadhaar: ',
+  ['3675 9834 6016',['XXXXXXXX6016','XXXXXXXX6016','XXXXXXXX6016','4521 8892 1034']],
+  ').'
+];
+
+const TYPES={txt:'t',md:'t',log:'t',json:'t',csv:'s',tsv:'s',xlsx:'s',xls:'s',docx:'d',pdf:'d',png:'i',jpg:'i',jpeg:'i',tiff:'i',bmp:'i',mp4:'v',mov:'v',mkv:'v'};
+const GLYPH={t:'<path d="M9 12h6M9 16h4"/>',d:'<path d="M9 12h6M9 15h6M9 18h4"/>',s:'<path d="M9 11h6v7H9zM9 14.5h6M12 11v7"/>',i:'<circle cx="10.5" cy="12.5" r="1"/><path d="M8 18l3-3 2 2 2-2 1 3"/>',v:'<path d="M10 11.5v6l5-3z"/>'};
+const icon=e=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>${GLYPH[TYPES[e]||'t']}</svg>`;
+
+const S={step:'files',files:[],level:0,eng:null,job:null,msg:'',sel:0,saved:'',id:null};
+let uid=0,poll=null;
+const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ext=n=>(n.split('.').pop()||'').toLowerCase();
+const size=b=>b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':(b/1048576).toFixed(1)+' MB';
+const ok=e=>TYPES[e]&&(TYPES[e]!=='v'||(S.eng&&S.eng.video));
+
+function addFiles(list){
+  let bad=[];
+  for(const f of list){
+    const e=ext(f.name);
+    if(!ok(e)){bad.push(f.name);continue}
+    if(S.files.some(x=>x.file.name===f.name&&x.file.size===f.size&&x.file.lastModified===f.lastModified))continue;
+    S.files.push({id:++uid,file:f,ext:e});
+  }
+  S.msg=bad.length?`Unsupported: ${bad.slice(0,3).join(', ')}`:'';
+  render();
+}
+
+const picker=document.createElement('input');
+picker.type='file';picker.multiple=true;picker.hidden=true;
+picker.accept=Object.keys(TYPES).map(e=>'.'+e).join(',');
+document.body.appendChild(picker);
+picker.onchange=()=>{addFiles([...picker.files]);picker.value=''};
+
+addEventListener('dragover',e=>{e.preventDefault();const d=$('.drop');if(d)d.classList.add('over')});
+addEventListener('dragleave',e=>{if(!e.relatedTarget){const d=$('.drop');if(d)d.classList.remove('over')}});
+addEventListener('drop',e=>{e.preventDefault();const d=$('.drop');if(d)d.classList.remove('over');if(S.step==='files'&&e.dataTransfer.files.length)addFiles([...e.dataTransfer.files])});
+
+const STEPS=[['files','01 Files'],['level','02 Level'],['review','03 Review']];
+function stepper(){
+  const i=STEPS.findIndex(s=>s[0]===S.step);
+  $('#steps').innerHTML=i<0?'':STEPS.map((s,k)=>`<span class="nav-step ${k===i?'on':k<i?'done':''}">${s[1]}</span>`).join('');
+}
+
+const V={
+  files(){
+    const n=S.files.length;
+    const list=n?`<div class="list">${S.files.map(f=>`<div class="row">${icon(f.ext)}<div class="n"><div>${esc(f.file.name)}</div><small>${f.ext.toUpperCase()} · ${size(f.file.size)}</small></div><button class="x" data-rm="${f.id}" aria-label="Remove">×</button></div>`).join('')}</div>`:'';
+    return `
+      <div class="eyebrow">LOCAL PII REDACTION</div>
+      <h1>Your data. Zero leaks.</h1>
+      <p class="lead">Strip personal identifiers from PDFs, documents, spreadsheets, and images. Everything runs strictly on this machine.</p>
+      ${n
+        ? `<div class="drop sm" data-pick><span>${n} file${n>1?'s':''} queued. Drop more anywhere or click to add.</span><button class="btn" type="button">Add Files</button></div>`
+        : `<div class="drop" data-pick><p>Drag files here or click to browse.<br>PDF, Text, Excel, CSV, JSON, PNG, JPG</p><button class="btn p" type="button">Select Files</button></div>`
+      }
+      ${S.msg?`<div class="note er">${esc(S.msg)}</div>`:''}
+      ${list}
+      <div class="acts"><span></span><button class="btn p" data-go="level" ${!n?'disabled':''}>Continue</button></div>`;
+  },
+  level(){
+    const L=LEVELS[S.level];
+    const mk=i=>SAMPLE.map(p=>typeof p==='string'?esc(p):i===null?p[0]:`<mark>${p[1][i]}</mark>`).join('');
+    return `
+      <div class="eyebrow">PRIVACY POLICY</div>
+      <h1>Select redaction intensity.</h1>
+      <div class="level-stage">
+        <div class="level-stack" role="radiogroup" aria-label="Privacy level">
+          ${LEVELS.map((l,i)=>`<button class="lv-item ${i===S.level?'on':''}" data-lv="${i}">${l[0]}</button>`).join('')}
+        </div>
+        <div class="level-detail">
+          <div class="tag">ACTIVE POLICY · ${L[0]}</div>
+          <p>${L[1]}</p>
+          <div class="ex-box">
+            <small>Original</small><p>${mk(null)}</p>
+            <small>Redacted Output</small><p>${mk(S.level)}</p>
+          </div>
+        </div>
+      </div>
+      <div class="acts"><button class="btn" data-go="files">Back</button><button class="btn p" data-go="review">Continue</button></div>`;
+  },
+  review(){
+    return `
+      <div class="eyebrow">CONFIRMATION</div>
+      <h1>Ready to execute.</h1>
+      <p class="lead">Review your queued files and selected policy before starting.</p>
+      <dl class="sum">
+        <div><dt>Files</dt><dd>${S.files.length} selected<br><small style="color:var(--tx3)">${S.files.slice(0,5).map(f=>esc(f.file.name)).join(', ')}${S.files.length>5?` +${S.files.length-5} more`:''}</small></dd></div>
+        <div><dt>Level</dt><dd>${LEVELS[S.level][0]}</dd></div>
+        <div><dt>Scope</dt><dd>${LEVELS[S.level][1]}</dd></div>
+      </dl>
+      ${S.msg?`<div class="note er">${esc(S.msg)}</div>`:''}
+      <div class="acts"><button class="btn" data-go="level">Back</button><button class="btn p" data-start>Start Redaction</button></div>`;
+  },
+  processing(){
+    const J=S.job||{progress:0,files:S.files.map((f,i)=>({name:f.file.name,status:i?'waiting':'running'}))};
+    const p=Math.round((J.progress||0)*100);
+    const cur=(J.files.find(f=>f.status==='running')||{}).name;
+    const lab={waiting:'Waiting',running:'Detecting & Redacting',done:'Done',failed:'Failed'};
+    return `
+      <div class="eyebrow">PROCESSING</div>
+      <h1>Redacting locally.</h1>
+      <p class="lead" id="p-cur">${cur?esc(cur):'Initializing pipeline...'}</p>
+      <div class="bar"><i id="p-bar" style="width:${p}%"></i></div>
+      <div class="st" id="p-pct">${p}%</div>
+      <div class="list">${J.files.map(f=>`<div class="row" id="p-row-${esc(f.name)}">${icon(ext(f.name))}<div class="n"><div>${esc(f.name)}</div></div><span class="st ${f.status==='done'?'ok':f.status==='failed'?'er':''}">${lab[f.status]||f.status}</span></div>`).join('')}</div>`;
+  },
+  results(){
+    const J=S.job||{files:[]};
+    const d=J.files.filter(f=>f.status==='done'),bad=J.files.filter(f=>f.status==='failed');
+    const curF=J.files[S.sel]||J.files[0]||{};
+    const pv=curF.preview;
+    const fExt=ext(curF.name||'');
+    const fileUrl=S.id?`/api/jobs/${S.id}/file/${S.sel}`:'';
+
+    let previewWidget='';
+    if(S.id&&curF.status==='done'){
+      if(['jpg','jpeg','png','webp','bmp','gif'].includes(fExt)){
+        previewWidget=`
+        <div class="pv-card">
+          <div class="pv-head"><span>Redacted Image · ${esc(curF.name)}</span><a class="btn" style="padding:6px 12px" href="${fileUrl}" target="_blank" download="${esc(curF.name)}">Download</a></div>
+          <div class="pv-body"><img src="${fileUrl}" alt="Redacted preview"/></div>
+        </div>`;
+      }else if(fExt==='pdf'){
+        const origFile=S.files[S.sel]&&S.files[S.sel].file;
+        const beforeUrl=origFile?URL.createObjectURL(origFile):'';
+        previewWidget=`
+        <div class="pv-grid">
+          <div class="pv-card">
+            <div class="pv-head"><span>Before PDF · ${esc(curF.name)}</span></div>
+            <div class="pv-body" style="padding:0">${beforeUrl?`<iframe src="${beforeUrl}#toolbar=0" title="Before PDF"></iframe>`:'<span class="st">Unavailable</span>'}</div>
+          </div>
+          <div class="pv-card">
+            <div class="pv-head"><span>After PDF · ${esc(curF.name)}</span><a class="btn" style="padding:6px 12px" href="${fileUrl}" target="_blank" download="${esc(curF.name)}">Open / Download</a></div>
+            <div class="pv-body" style="padding:0"><iframe src="${fileUrl}#toolbar=0" title="After PDF"></iframe></div>
+          </div>
+        </div>`;
+      }else{
+        previewWidget=`
+        <div class="pv-card">
+          <div class="pv-head"><span>Redacted Output · ${esc(curF.name)}</span><a class="btn" style="padding:6px 12px" href="${fileUrl}" target="_blank" download="${esc(curF.name)}">Download</a></div>
+          <div class="pv-body"><pre>${esc((pv&&pv.after_full)||(pv&&pv.after)||'')}</pre></div>
+        </div>`;
+      }
+    }
+
+    return `
+      <div class="eyebrow">COMPLETE</div>
+      <h1>${d.length} file${d.length===1?'':'s'} redacted.</h1>
+      <p class="lead">${bad.length?`${bad.length} failed to process.`:'Originals remain untouched.'}</p>
+      <div class="list">${J.files.map((f,i)=>`<div class="row pick ${i===S.sel?'on':''}" data-sel="${i}">${icon(ext(f.name))}<div class="n"><div>${esc(f.name)}</div>${f.error?`<small>${esc(f.error)}</small>`:''}</div><span class="st ${f.status==='done'?'ok':f.status==='failed'?'er':''}">${f.status==='done'?'Redacted':f.status==='failed'?'Failed':'Pending'}</span></div>`).join('')}</div>
+      ${pv?`<div class="cmp"><div><small>Before</small>${esc(pv.before)}</div><div><small>After</small>${esc(pv.after)}</div></div>`:''}
+      ${previewWidget}
+      <div class="note">Re-extraction check: ${J.files.every(f=>f.verified)?'Passed.':'Not reported.'} ${S.saved?`Saved to <b>${esc(S.saved)}</b>.`:''}</div>
+      ${S.msg?`<div class="note er">${esc(S.msg)}</div>`:''}
+      <div class="acts"><button class="btn" data-reset>Start Over</button><span style="display:flex;gap:12px">${S.saved?'<button class="btn" data-open>Open Folder</button>':''}<button class="btn p" data-save ${!d.length?'disabled':''}>${S.saved?'Save Again':'Save to Desktop'}</button></span></div>`;
+  }
+};
+
+function render(){stepper();$('#main').innerHTML=`<div class="screen">${V[S.step]()}</div>`}
+function go(s){S.step=s;S.msg='';render();scrollTo(0,0)}
+
+function updateProgress(j){
+  const p=Math.round((j.progress||0)*100);
+  const b=$('#p-bar'),pct=$('#p-pct'),cur=$('#p-cur');
+  if(b)b.style.width=p+'%';
+  if(pct)pct.textContent=p+'%';
+  const running=(j.files.find(f=>f.status==='running')||{}).name;
+  if(cur)cur.textContent=running?`Redacting ${running}...`:'Finalising...';
+  const lab={waiting:'Waiting',running:'Detecting & Redacting',done:'Done',failed:'Failed'};
+  j.files.forEach(f=>{
+    const row=document.getElementById('p-row-'+f.name);
+    if(row){const st=row.querySelector('.st');if(st){st.className='st '+(f.status==='done'?'ok':f.status==='failed'?'er':'');st.textContent=lab[f.status]||f.status}}
+  });
+}
+
+async function start(){
+  if(!S.eng){S.msg='Engine offline. Start server.py or Docker container.';return render()}
+  if(poll){clearInterval(poll);poll=null}
+  S.step='processing';S.job={progress:0,files:S.files.map(f=>({name:f.file.name,status:'waiting'}))};render();
+  try{
+    const {id}=await API.start(S.files,{level:S.level+1});
+    S.id=id;
+    poll=setInterval(async()=>{
+      try{
+        const j=await API.job(id);S.job=j;
+        if(j.status==='running'){updateProgress(j);return}
+        clearInterval(poll);poll=null;go('results');
+      }catch(e){clearInterval(poll);poll=null;S.step='review';S.msg='Lost contact with engine.';render()}
+    },500);
+  }catch(e){S.step='review';S.msg='Could not start job.';render()}
+}
+
+document.addEventListener('click',async e=>{
+  const t=e.target.closest('[data-go],[data-pick],[data-rm],[data-lv],[data-start],[data-sel],[data-save],[data-open],[data-reset]');
+  if(!t)return;const d=t.dataset;
+  if(d.go)go(d.go);
+  else if('pick' in d)picker.click();
+  else if(d.rm){S.files=S.files.filter(f=>f.id!=d.rm);render()}
+  else if(d.lv){S.level=+d.lv;render()}
+  else if('start' in d)start();
+  else if(d.sel){S.sel=+d.sel;render()}
+  else if('save' in d){try{const r=await API.save(S.id);S.saved=r.folder+(r.saved_files&&r.saved_files.length?' ('+r.saved_files.join(', ')+')':'');S.msg=''}catch(x){S.msg='Could not save to Desktop.'}render()}
+  else if('open' in d){try{await API.open(S.id)}catch(x){}}
+  else if('reset' in d){S.files=[];S.job=null;S.id=null;S.saved='';S.sel=0;go('files')}
+});
+
+render();
+API.health().then(h=>{
+  S.eng=h;
+  const el=$('#eng-status');
+  el.classList.remove('off');
+  el.querySelector('span').textContent='Local · Ready';
+}).catch(()=>{
+  S.eng=null;
+  const el=$('#eng-status');
+  el.classList.add('off');
+  el.querySelector('span').textContent='Engine Offline';
+});
+</script>
+</body>
+</html>
