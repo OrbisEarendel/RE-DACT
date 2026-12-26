@@ -13,4 +13,3 @@ faker==30.0.0
 numpy==1.26.0
 openpyxl==3.0.0
 pytest==8.0.0
-streamlit==1.69.0
