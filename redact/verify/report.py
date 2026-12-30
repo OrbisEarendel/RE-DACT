@@ -1,144 +1,82 @@
-"""RE-DACT verify report module.
-
-Builds audit reports with HMAC signature.
-Conforms to AGENTS.md section 10:
-  * Audit log / report stores types, counts, level, and SHA-256 hashes of input
-    and output. No raw values.
-  * Signed report: HMAC-SHA256 over the report JSON using REDACT_HMAC_KEY.
-  * Optionally chain each report's hash to the previous one (tamper-evident log).
-"""
-
+"""Content-free audit reports with optional HMAC-SHA256 authentication."""
 from __future__ import annotations
 
 import hashlib
-import json
-import os
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+import re
+from collections import Counter
 
-
-@dataclass
-class Report:
-    """Audit report for a redaction session."""
-
-    input_hash: str          # SHA-256 of input
-    output_hash: str         # SHA-256 of output
-    level: int               # Redaction level (1-4)
-    total_entities: int      # Total entities redacted
-    entities_by_type: Dict[str, int]  # Count per type
-    residual_risk: int       # Count of residual PII entities found on re-scan
-    signed_hash: str         # HMAC-SHA256 of the report
-    previous_chain_hash: Optional[str] = None  # For tamper-evident chain
-
-    def to_dict(self) -> Dict[str, Any]:
-        """Convert report to dictionary for JSON serialization."""
-        return {
-            "input_hash": self.input_hash,
-            "output_hash": self.output_hash,
-            "level": self.level,
-            "total_entities": self.total_entities,
-            "entities_by_type": self.entities_by_type,
-            "residual_risk": self.residual_risk,
-            "signed_hash": self.signed_hash,
-        }
-
-    def to_json(self) -> str:
-        """Serialize report to JSON string."""
-        return json.dumps(self.to_dict(), indent=2)
+from redact.entity import Entity
+from redact.policy import ALL_PII_TYPES, canonical
+from redact.verify.sign import signing_key, sign_report
 
 
 def input_hash(text: bytes) -> str:
-    """Compute SHA-256 hash of input bytes.
-
-    Args:
-        text: Input bytes (document content).
-
-    Returns:
-        str: Hex SHA-256 hash.
-    """
+    """Compute SHA-256 of the original bytes."""
     return hashlib.sha256(text).hexdigest()
 
 
 def output_hash(text: bytes) -> str:
-    """Compute SHA-256 hash of output bytes.
-
-    Args:
-        text: Output bytes (redacted document content).
-
-    Returns:
-        str: Hex SHA-256 hash.
-    """
+    """Compute SHA-256 of the final serialized bytes."""
     return hashlib.sha256(text).hexdigest()
 
 
+def _digest(value: str | bytes | None) -> str:
+    if isinstance(value, bytes):
+        return hashlib.sha256(value).hexdigest()
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", value):
+        raise ValueError("Expected document bytes or a SHA-256 hex digest")
+    return value.lower()
+
+
+def _counts(entities: list[Entity]) -> dict[str, int]:
+    # Never copy arbitrary labels (such as column headers) into a public report.
+    labels = (canonical(entity.type) for entity in entities)
+    return dict(Counter(label if label in ALL_PII_TYPES else "OTHER" for label in labels))
+
+
 def build_report(
-    input_text: bytes,
-    output_text: bytes,
-    level: int,
-    ents: list[Entity],
-    residual: int = 0,
-    previous_chain_hash: Optional[str] = None,
-    hmac_key: Optional[bytes] = None,
+    input_hash: str | bytes | None = None,
+    output_hash: str | bytes | None = None,
+    level: int | None = None,
+    ents: list[Entity] | None = None,
+    residual: int | None = None,
+    previous_chain_hash: str | None = None,
+    hmac_key: bytes | None = None,
+    *,
+    input_text: bytes | None = None,
+    output_text: bytes | None = None,
+    residual_ents: list[Entity] | None = None,
 ) -> dict:
-    """Build a signed audit report.
+    """Accept §5 digests or legacy byte arguments. A null count means unchecked.
 
-    Args:
-        input_text: Original input bytes.
-        output_text: Redacted output bytes.
-        level: Redaction level (1-4).
-        ents: List of entities that were redacted.
-        residual: Count of residual PII found on re-scan.
-        previous_chain_hash: Previous report's signed_hash for chaining.
-        hmac_key: HMAC key from .env. If None, reads REDACT_HMAC_KEY env var.
-
-    Returns:
-        dict: Report dictionary (ready for JSON serialization).
+    A signature authenticates the report contents, including any residuals. It
+    says nothing about the accuracy of the detector or completeness of a scan.
     """
-    # Compute hashes
-    ih = input_hash(input_text)
-    oh = output_hash(output_text)
+    if input_text is not None and input_hash is not None:
+        raise ValueError("Specify only one input source")
+    if output_text is not None and output_hash is not None:
+        raise ValueError("Specify only one output source")
+    if type(level) is not int or level not in (1, 2, 3, 4) or ents is None:
+        raise ValueError("A valid privacy level and entity list are required")
+    if residual is not None and (type(residual) is not int or residual < 0):
+        raise ValueError("Residual count must be a nonnegative integer or None")
 
-    # Count entities by type
-    entities_by_type: Dict[str, int] = {}
-    for e in ents:
-        etype = e.type
-        entities_by_type[etype] = entities_by_type.get(etype, 0) + 1
-
-    # Build report dict (no raw PII values, only types and counts)
-    report_dict: Dict[str, Any] = {
-        "input_hash": ih,
-        "output_hash": oh,
+    report = {
+        "input_hash": _digest(input_text if input_text is not None else input_hash),
+        "output_hash": _digest(output_text if output_text is not None else output_hash),
         "level": level,
         "total_entities": len(ents),
-        "entities_by_type": entities_by_type,
+        "entities_by_type": _counts(ents),
         "residual_risk": residual,
     }
+    if residual_ents is not None:
+        if residual != len(residual_ents):
+            raise ValueError("Residual count and entity list disagree")
+        report["residual_by_type"] = _counts(residual_ents)
+    if previous_chain_hash is not None:
+        report["previous_chain_hash"] = _digest(previous_chain_hash)
 
-    # Sign with HMAC-SHA256
-    key = hmac_key or os.environ.get("REDACT_HMAC_KEY", "").encode()
-    if key:
-        signed = hmac_signed(report_dict, key)
-        report_dict["signed_hash"] = signed
-    else:
-        report_dict["signed_hash"] = ""
-
-    # Chain to previous report hash
-    if previous_chain_hash:
-        report_dict["previous_chain_hash"] = previous_chain_hash
-
-    return report_dict
-
-
-def hmac_signed(report_dict: dict, key: bytes) -> str:
-    """Compute HMAC-SHA256 over a canonical report dict.
-
-    Args:
-        report_dict: Report dictionary (ordered keys).
-        key: HMAC key bytes.
-
-    Returns:
-        str: Hex HMAC-SHA256 signature.
-    """
-    # Sort keys for canonical ordering
-    canonical = json.dumps(report_dict, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode(key if isinstance(key, bytes) else key.encode())).hexdigest()
+    key = signing_key(hmac_key)
+    report["signature_status"] = "signed" if key else "unsigned"
+    report["signed_hash"] = sign_report(report, key) if key else ""
+    return report

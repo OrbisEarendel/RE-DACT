@@ -9,11 +9,11 @@
 
 ## 1. What we are building
 
-**RE-DACT**: an offline tool that redacts / masks / anonymizes sensitive data from text, datasets, images and PDFs, with a **user-controlled redaction level (L1 to L4)**, and proves the output is clean.
+**RE-DACT**: an offline tool that redacts / masks / anonymizes sensitive data from text, datasets, images and PDFs, with a **user-controlled redaction level (L1 to L4)**, and reports residual detections from a scan of the exported bytes.
 
 Track: Blockchain & Cybersecurity (Software).
 
-**Judged on:** Precision / Recall / F1 on an open test set, gradational effect (the level slider must visibly do something), variety of input formats, minimal data retention, speed, ease of use (UI), benchmark vs a COTS tool (Presidio), offline + web mode, minimal API dependency, secure coding.
+**Judged on:** Precision / Recall / F1 on an open test set, gradational effect (the chosen level must visibly affect the result), variety of input formats, minimal data retention, speed, ease of use (UI), benchmark vs a COTS tool (Presidio), offline + web mode, minimal API dependency, secure coding.
 
 **A working PoC beats slides.** Anything that does not run end to end does not count.
 
@@ -47,14 +47,14 @@ Track: Blockchain & Cybersecurity (Software).
 | Env manager | **uv** |
 | Activate venv | `source .venv/bin/activate.fish` (fish, not bash!) |
 | Install packages | `uv pip install <pkg>` (plain `pip` hits the system Python and errors) |
-| Torch | CPU build: `uv pip install torch --index-url https://download.pytorch.org/whl/cpu` |
+| Torch | CPU build: `uv pip install torch==2.9.1+cpu --index-url https://download.pytorch.org/whl/cpu` |
 
 ### First-time setup
 ```fish
 git clone <repo-url> redact && cd redact
 uv venv --python 3.12
 source .venv/bin/activate.fish
-uv pip install torch --index-url https://download.pytorch.org/whl/cpu
+uv pip install torch==2.9.1+cpu --index-url https://download.pytorch.org/whl/cpu
 uv pip install -r requirements.txt
 cp .env.example .env
 python scripts/download_models.py    # one-time, needs internet
@@ -62,7 +62,9 @@ pytest -q
 ```
 Bash/zsh users: `source .venv/bin/activate`.
 
-> **TBD (owner fills in):** exact PaddleOCR / PaddlePaddle versions that were tested on our laptops. Record them in `requirements.txt` with exact pins and note any install quirks here.
+The PaddleOCR, PaddlePaddle and other direct dependency versions are pinned in `requirements.txt`. Run model setup while online. Inference reads the local model caches and fails if required assets are missing.
+
+Run `python server.py` and open `http://127.0.0.1:8000/` for the local app. Run `python -m app.cli <file> --level 1` for CLI redaction. `python -m redact <file>` prints the routing plan.
 
 ---
 
@@ -76,7 +78,9 @@ Bash/zsh users: `source .venv/bin/activate`.
 | Fake data | **Faker** (`en_IN`) + custom generators | Valid-format IDs |
 | PDF | **PyMuPDF** | True redaction (content removed, not covered) |
 | Images | Pillow (open / draw / save), OpenCV (straighten, preprocess, face & QR detection) | Built-in offline Haar cascade & QRCodeDetector |
-| UI | **Streamlit** | Same code serves offline (localhost) and "web" mode |
+| UI | Python standard-library HTTP server and local HTML/JavaScript | `server.py` serves `ui/index_v2.html` on loopback by default |
+| Workbooks | **openpyxl** | Rebuild supported OOXML in memory and rescan embedded opaque PNG and JPEG pictures |
+| Video | **FFmpeg / ffprobe** | Optional Linux support for short MP4 clips with local file-descriptor transport. Exports silent video |
 | Tests | pytest | |
 | Baseline | **Presidio** | Used only in `eval/` for the COTS comparison |
 | Signing | HMAC-SHA256 (stdlib `hmac`) | Key from `.env` |
@@ -87,38 +91,35 @@ OCR is behind one function (section 5), so swapping engines never touches detect
 
 ## 5. Architecture and contracts
 
-```
-input file
-   -> io/ (gate: validate type + size, route by format)
-   -> extract (text reader / table reader / OCR / PDF text / frames)
-   -> NormalizedDoc  (text + position map)
-   -> detect/ (regex+checksum, GLiNER, custom rules)  -> list[Entity]
-   -> merge()  (resolve overlaps)
-   -> policy/ (what is PII + level L1-L4)  -> list[Entity] to act on
-   -> transform/ (mask / generalize / pseudonymize / synthesize)
-   -> writers (text / dataset / image / pdf)
-   -> verify/ (re-scan, report, HMAC signature, audit log)
-   -> output file + report
+```text
+HTTP job or CLI -> pipeline.process -> gate.route
+   -> text and tables: extract values -> detect -> policy -> transform -> serialize
+   -> media: extract words and visual boxes -> detect -> policy -> media writer
+   -> reopen final bytes -> rescan -> content-free report -> output + report
 ```
 
-See `redact_architecture.png` for the diagram.
+Use `redact.pipeline.process` for an actual redaction job. The extraction and writer helpers are also usable independently. The web layer keeps stable job and file IDs and expires completed jobs. Keep case-specific correction rules and pseudonym mappings in job memory.
 
 ### Repo layout
-```
+
+```text
 redact/
-  entity.py            # shared types (Entity, Word, NormalizedDoc)
-  gate.py              # file validation + routing
-  extract/             # text.py, table.py, ocr.py (Paddle), pdf.py, video.py
-  detect/              # regex_rules.py, checksum.py, gliner_ner.py, custom.py, merge.py
-  policy/              # policy.py (PII table + levels)
-  transform/           # levels.py, fakers.py, mapping.py
-  writers/             # text.py, dataset.py, image.py, pdf.py
-  verify/              # rescan.py, report.py, sign.py, audit.py
-  feedback/            # store.py
-  eval/                # run_eval.py, presidio_baseline.py, datasets/ (dummy only)
-app.py                 # Streamlit UI
-scripts/               # download_models.py, etc.
-tests/
+  entity.py                     Shared Entity, Word and NormalizedDoc types
+  pipeline.py, gate.py          Processing entry point and input routing
+  runtime.py                    Configuration, local model readiness and Python network guard
+  datasets.py, workbook*.py     Structured text, workbook cells and embedded pictures
+  extract/                      Text, image, OCR and PDF extraction
+  detect/                       Regex, checksum, context rules, GLiNER, visual detection and merging
+  policy/                       Allowed categories and levels
+  transform/                    Masking, generalization, generators and job-scoped mapping
+  media.py, writers/            Image, PDF and video processing
+  verify/                       Rescan, report creation and report signing
+  feedback.py                   Session-only literal corrections
+app/cli.py                      CLI redaction and report verification
+server.py, ui/index_v2.html     HTTP jobs and the active browser interface
+eval/run_eval.py               Synthetic fixture scoring and optional Presidio comparison
+scripts/download_models.py      Setup-time model downloads
+tests/                          Unit and integration coverage
 ```
 
 ### Shared types (`redact/entity.py`): DO NOT CHANGE WITHOUT TEAM AGREEMENT
@@ -150,13 +151,19 @@ class NormalizedDoc:
     spans: list = field(default_factory=list)   # list[(start, end, ref)]
 ```
 
-### Module contracts (signatures are the interface)
-```python
-# extract/ocr.py
-def ocr(image) -> list[Word]: ...                 # PaddleOCR inside, nothing else leaks out
+### Module contracts
 
-# extract/*.py
-def to_normalized(path_or_bytes) -> NormalizedDoc: ...
+The declarations below show the principal arguments. Signal changes to call signatures or data contracts to the whole team before editing. Some lower-level functions accept additional options.
+```python
+# pipeline.py
+def process(data: bytes, name: str, *, level=1, enabled_types=None, annotate=False,
+            rules=None, mapping=None, preview=False, previous_chain_hash=None) -> Output: ...
+
+# extract/ocr.py
+def ocr(image, page: int = 0, region: tuple[float, float, float, float] | None = None) -> list[Word]: ...
+
+# extract/__init__.py
+def to_normalized(path_or_bytes: str | Path | bytes, filename: str | None = None) -> NormalizedDoc: ...
 
 # detect/__init__.py
 def detect(doc_text: str, threshold: float = 0.4) -> list[Entity]: ...   # runs all detectors + merge()
@@ -174,8 +181,16 @@ def apply(text: str, ents: list[Entity], level: int, mapping: dict | None = None
 def redact_image(image, words: list[Word], ents: list[Entity], doc: NormalizedDoc, style="box"): ...
 
 # verify/report.py
-def build_report(input_hash: str, output_hash: str, level: int, ents: list[Entity], residual: int) -> dict: ...
+def build_report(
+    input_hash: str | bytes | None = None, output_hash: str | bytes | None = None,
+    level: int | None = None, ents: list[Entity] | None = None, residual: int | None = None,
+    previous_chain_hash: str | None = None, hmac_key: bytes | None = None, *,
+    input_text: bytes | None = None, output_text: bytes | None = None,
+    residual_ents: list[Entity] | None = None,
+) -> dict: ...
 ```
+
+`Output` carries the serialized bytes, output extension and report, plus optional transformed text excerpts. A null residual count means unchecked. A zero count means the rescan found no residual matches. Reports use HMAC when a key is configured and explicitly mark unsigned results otherwise.
 
 ### How OCR connects to detection (the position map)
 OCR returns words, but numbers get split (`2345 | 6789 | 0123`), so **never run regex on single words**.
@@ -186,7 +201,7 @@ OCR returns words, but numbers get split (`2345 | 6789 | 0123`), so **never run 
 
 The same idea applies to PDFs (word coordinates) and tables (cell references).
 
-### Newly Added Feature: Visual PII Detection (Face/Photo & QR Codes)
+### Visual PII detection
 Documents (especially ID cards, certificates, and official records) contain non-text visual PII:
 - **Personal portraits / face photos**
 - **QR codes / Barcodes** encoding personal identifiers (e.g. Aadhaar QR)
@@ -194,23 +209,22 @@ Documents (especially ID cards, certificates, and official records) contain non-
 Because OCR and GLiNER only process textual characters, visual PII cannot be detected through text extraction. Visual PII is detected directly using OpenCV:
 - `cv2.CascadeClassifier(haarcascade_frontalface_default.xml)` for faces/portraits.
 - `cv2.QRCodeDetector()` for QR codes.
-- 100% offline, zero cloud calls, zero new packages required (uses pre-installed OpenCV).
-- Visual PII bounding boxes are mapped into `Word(text="[PHOTO]", ...)` and `Word(text="[QR]", ...)` in `NormalizedDoc`, and redacted by `writers/image.py`.
+- Visual boxes use `[PHOTO]`, `[QR]` and `[BARCODE]` markers. The media pipeline maps selected spans to image pixels or PDF coordinates and scans the exported output again.
 
 ---
 
 ## 6. Redaction levels and policy
 
-The slider selects the level. The policy table decides which entity types are acted on.
+The level and category controls select which entity types are acted on. The table below describes text transforms. Media writers cover or remove selected regions at every level and can label the covered regions.
 
 | Level | Name | Acts on | Transform |
 |---|---|---|---|
 | **L1** | Light | Direct identifiers: names, IDs (Aadhaar, PAN), phone, email, bank/account no. | Mask: `[PERSON]`, `XXXX XXXX 1234` |
-| **L2** | Medium | L1 + quasi-identifiers: age, dates, job title | Generalize: age 34 -> "30s", date -> month/year |
-| **L3** | Strong | L2 + city, organization, address | Pseudonymize: consistent fakes (same real value -> same fake, in memory only) |
-| **L4** | Synthetic | Everything in policy | Fully synthetic realistic values, valid formats, cross-field links broken |
+| **L2** | Medium | L1 + quasi-identifiers: age, dates, job title | Keep L1 masking and generalize selected quasi-identifiers |
+| **L3** | Strong | L2 + city, organization, address | Pseudonymize selected values consistently within a job |
+| **L4** | Synthetic | Everything in policy | Generate independent synthetic values for selected text. Mask if a usable replacement cannot be generated |
 
-- **What counts as PII is a human policy decision** (`policy/policy.py`), not something the model decides. The model only *finds* the labels we ask for.
+- **What counts as PII is a human policy decision** (`redact/policy/policy.py`), not something the model decides. The model only *finds* the labels we ask for.
 - Entity types are exposed as checkboxes in the UI.
 - Types such as `family relation` ("my cousin") are on an **ignore list**, not PII.
 - Fake values must **never equal an original value**. Tests must check this.
@@ -220,8 +234,8 @@ The slider selects the level. The policy table decides which entity types are ac
 ## 7. Detection rules
 
 - **Regex + checksum** for fixed formats: phone (`[6-9]\d{4}\s?\d{5}`), email, PAN (`[A-Z]{5}\d{4}[A-Z]`), Aadhaar (12 digits + **Verhoeff** check). Score `1.0`.
-- **GLiNER** for names, addresses, orgs, dates, ages, job titles, etc. Default threshold `0.4`. It only finds what is in `LABELS`; if a type is missing from the list it will leak.
-- **Custom rules** (optional): gazetteer / context words / user-added patterns from the feedback store.
+- **GLiNER** for names, addresses, orgs, dates, ages, job titles, etc. Default threshold `0.4`. The model predicts configured labels. Use regression tests to check coverage alongside regex and context rules.
+- **Context and corrections:** `context_rules.py` handles labeled fields. Text and table jobs can take case-sensitive literal corrections or exact-span ignore rules. The output rescan still reports detections independently of ignore rules.
 - **Merge:** overlapping spans, higher score wins, then longer span. Regex normally beats NER on the same span.
 - **Known weak spots** (do not hide them): fragmented low-confidence addresses, "Sri Residency" tagged as an organization, bank account numbers (no checksum; use context words like "account", "A/c"), IFSC (`[A-Z]{4}0[A-Z0-9]{6}`), Kannada/Indic text.
 
@@ -231,29 +245,12 @@ The slider selects the level. The policy table decides which entity types are ac
 
 **This project has no external API keys, by design.** Everything runs locally. If you think you need one, you are breaking rule 3, so ask first.
 
-The only config lives in `.env` (never committed). Commit `.env.example`:
+Copy `.env.example` to the ignored `.env` for local settings. `redact/runtime.py` loads supported settings. Explicit environment values take precedence. Leave `REDACT_HMAC_KEY` blank for unsigned local jobs and set a private key for signed reports. `REDACT_JOB_TTL` bounds how long completed web jobs remain available.
 
-```env
-# --- Signing (REQUIRED for verify/sign.py) ---
-# Generate once per deployment:  python -c "import secrets; print(secrets.token_hex(32))"
-REDACT_HMAC_KEY=
-
-# --- Limits ---
-REDACT_MAX_FILE_MB=25
-REDACT_ALLOWED_EXT=txt,log,csv,json,xlsx,png,jpg,jpeg,heic,pdf
-
-# --- Runtime ---
-REDACT_OFFLINE=1            # 1 = refuse any outbound network call
-REDACT_LOG_LEVEL=INFO
-
-# --- Optional, setup-time only ---
-# Hugging Face token. Only used by scripts/download_models.py to avoid rate limits.
-# Never used at runtime.
-HF_TOKEN=
-```
+An optional Hugging Face token is for model setup only. The running app uses cached models. Offline processing is required even when the setup machine has internet access.
 
 Rules:
-- Load with `os.environ` / `python-dotenv`. Never hard-code a key.
+- Read settings from `os.environ` after runtime configuration loads. Never hard-code a key.
 - `.gitignore` must include: `.env`, `.venv/`, `__pycache__/`, `*.heic`, `*.pdf`, `uploads/`, `outputs/`, `models/`.
 - If anyone commits a secret by accident: tell the team immediately and rotate it.
 - Share the real `.env` values over a private channel, never in chat history that is public or in the repo.
@@ -271,7 +268,7 @@ Rules:
 - **Verify step:** re-scan the output with our own detector. If PII remains, flag it and report a residual-risk count. Do not claim "clean" if the re-scan finds anything.
 - **Signed report:** HMAC-SHA256 over the report JSON using `REDACT_HMAC_KEY`. Optionally chain each report's hash to the previous one (tamper-evident log).
 - Pin dependencies. No `latest`.
-- Offline mode: if `REDACT_OFFLINE=1`, any attempt at an outbound request must fail loudly.
+- Model loaders use local files. The dedicated web worker and CLI block Python outbound connections. Keep processing offline and restrict subprocess inputs and protocols as well.
 
 ---
 
@@ -294,24 +291,18 @@ Rules:
 | Transforms + levels (L1-L4, fakers) | _TBD_ | |
 | OCR + image writer (Paddle) | _TBD_ | |
 | Dataset + PDF I/O | _TBD_ | |
-| UI (Streamlit) | _TBD_ | |
+| Browser UI and HTTP jobs | _TBD_ | |
 | Verify + report + eval | _TBD_ | |
 
-- `main` is always runnable. Work on short branches: `feat/<area>-<thing>`.
+- `master` is always runnable. Work on short branches: `feat/<area>-<thing>`.
 - Small PRs, reviewed by at least one other person. 10-minute reviews, not zero reviews.
 - Commit messages: `area: what changed`.
 - Before touching a shared type or signature (section 5): post in the team chat first.
 - Demo day: use **dummy data only**, and rehearse the demo on the actual demo laptop **offline**.
 
-### Build order (priority)
-1. Eval harness + Presidio baseline (it is the score).
-2. Levels L1 to L4 + policy table.
-3. Streamlit UI: upload, level slider, entity checkboxes, before/after, download.
-4. Dataset mode (CSV/JSON/XLSX): per-column typing, consistent fakes across rows.
-5. Verify + signed report (our differentiator).
-6. Image redaction via Paddle + position map.
-7. Feedback loop ("learns over time": user corrections -> local rules / allowlist).
-8. Stage 2: PDF (PyMuPDF), video (frames -> image path), annotated output.
+### Implementation priorities
+
+Keep verification and failure handling correct before expanding supported formats. Use `docs/IMPLEMENTATION_STATUS.md` for the current workflow and `docs/EVALUATION.md` for benchmark methodology. The optional Presidio comparison runs in a separate evaluation environment. Do not compare typed-span metrics directly with normalized-value PDF metrics.
 
 ---
 

@@ -1,31 +1,28 @@
+import json
+
 import pytest
-from eval.run_eval import run_eval
-from eval.presidio_baseline import PRESIDIO_AVAILABLE, run_presidio_eval
+
+from eval import presidio_baseline as baseline
 
 
-def test_presidio_runs_on_dummy_data():
-    if not PRESIDIO_AVAILABLE:
-        pytest.skip("Presidio not installed")
-    from eval.run_eval import DUMMY_TEST_CASES
-    text = DUMMY_TEST_CASES[0][0]
-    from eval.presidio_baseline import run_presidio
-    res = run_presidio(text)
-    assert isinstance(res, list)
+def test_optional_baseline_without_dependencies(monkeypatch):
+    monkeypatch.setattr(baseline, "PRESIDIO_AVAILABLE", False)
+    assert baseline.run_presidio("synthetic sample") == []
+    assert baseline.run_presidio_eval() is None
+    with pytest.raises(RuntimeError, match="Install Presidio"):
+        baseline.create_predictor()
 
 
-def test_side_by_side_metrics():
-    ev = run_eval()
-    pb = ev["public_dataset"]["presidio_baseline"]
-    if PRESIDIO_AVAILABLE:
-        assert pb is not None
-        assert all(k in pb for k in ("precision", "recall", "f1"))
-    else:
-        assert pb is None
+def test_side_by_side_metrics_and_content_free_output(monkeypatch):
+    def predictor(text):
+        if "sample@example.invalid" in text:
+            start = text.index("sample@example.invalid")
+            return [{"type": "EMAIL_ADDRESS", "start": start, "end": start + 22, "score": 1.0}]
+        return []
 
-
-def test_no_raw_pii_in_eval_output():
-    from eval.run_eval import DUMMY_TEST_CASES
-    ev = run_eval()
-    out = str(ev)
-    for text, _ in DUMMY_TEST_CASES:
-        assert text not in out
+    monkeypatch.setattr(baseline, "PRESIDIO_AVAILABLE", True)
+    monkeypatch.setattr(baseline, "create_predictor", lambda: predictor)
+    metrics = baseline.run_presidio_eval()
+    assert metrics["matched"] == 1
+    assert all(key in metrics for key in ("precision", "recall", "f1"))
+    assert "sample@example.invalid" not in json.dumps(metrics)

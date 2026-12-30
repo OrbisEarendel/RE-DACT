@@ -18,3 +18,9 @@ test_*.txt
 .DS_Store
 .idea
 .vscode
+
+.env
+.env.*
+.venv*
+UNRESOLVED.local.md
+.pytest_cache

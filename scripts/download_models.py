@@ -13,16 +13,25 @@ import numpy as np
 os.environ["PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK"] = "True"
 
 
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "120")
+os.environ.setdefault("PADDLE_PDX_MODEL_SOURCE", "bos")
+
+
 def download():
     print("[RE-DACT Setup] 1/2 Downloading GLiNER model: urchade/gliner_multi_pii-v1...")
     from gliner import GLiNER
-    GLiNER.from_pretrained("urchade/gliner_multi_pii-v1")
+    model = GLiNER.from_pretrained("urchade/gliner_multi_pii-v1")
+    model.predict_entities("Synthetic test", ["person"])
+    del model
     print("[RE-DACT Setup] GLiNER model cached successfully.")
 
     print("[RE-DACT Setup] 2/2 Downloading PaddleOCR PP-OCRv6 models...")
     from paddleocr import PaddleOCR
     engine = PaddleOCR(
-        lang="en",
+        text_detection_model_name="PP-OCRv6_medium_det",
+        text_recognition_model_name="PP-OCRv6_medium_rec",
+        cpu_threads=2,
         use_doc_orientation_classify=False,
         use_doc_unwarping=False,
         use_textline_orientation=False,
@@ -32,7 +41,7 @@ def download():
     engine.predict(dummy)
     print("[RE-DACT Setup] PaddleOCR models cached successfully.")
 
-    print("\n[RE-DACT Setup] All models are pre-cached. System is ready for 100% offline execution.")
+    print("\n[RE-DACT Setup] Models cached. Run the offline tests to verify inference.")
 
 
 if __name__ == "__main__":

@@ -27,14 +27,14 @@ def rescan(text: str, threshold: float = 0.4) -> list[Entity]:
 
 
 def has_residual_risk(
-    text: str, threshold: float = 0.4, max_entities: int = 5
+    text: str, threshold: float = 0.4, max_entities: int = 0
 ) -> bool:
     """Check if text has residual PII risk above a threshold.
 
     Args:
         text: The redacted document text.
         threshold: Detection threshold.
-        max_entities: If more than this many entities are found, return True.
+        max_entities: Optional analysis threshold. By default, flag any hit.
 
     Returns:
         bool: True if residual risk detected.

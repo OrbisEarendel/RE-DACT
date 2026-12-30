@@ -204,11 +204,10 @@ def test_xlsx_sheets_including_hidden():
     assert any("Hidden sheets" in w for w in plan.warnings)
 
 
-def test_xlsx_embedded_pictures_go_to_ocr_and_icons_skipped():
+def test_xlsx_embedded_pictures_go_to_ocr_even_for_icons():
     media = {"xl/media/image1.png": img_bytes((400, 300)), "xl/media/image2.png": img_bytes((16, 16))}
     plan = route(make_xlsx(media=media))
-    assert [r.locator for r in plan.ocr_units] == ["media:xl/media/image1.png"]
-    assert any("tiny" in w for w in plan.warnings)
+    assert [r.locator for r in plan.ocr_units] == ["media:xl/media/image1.png", "media:xl/media/image2.png"]
 
 
 def test_docx_rejected_as_unsupported():
@@ -257,9 +256,13 @@ def test_json_by_extension_and_by_sniffing():
     assert route(b'[{"a": 1}, {"a": 2}]').format is Format.JSON
 
 
-def test_invalid_json_named_json_falls_back_to_text_with_warning():
-    plan = route(b'{"name": "Rahul", ', filename="d.json")
-    assert plan.format is Format.TEXT and any("not valid JSON" in w for w in plan.warnings)
+def test_invalid_json_named_json_is_rejected():
+    with pytest.raises(UnsupportedFormat, match="Invalid JSON"):
+        route(b'{"name": "Sample", ', filename="d.json")
+
+
+def test_json_scalar_by_extension():
+    assert route(b'123', filename="demo.json").format is Format.JSON
 
 
 def test_utf16_bom_and_cp1252_fallback():

@@ -1,20 +1,14 @@
-"""RE-DACT PDF extraction module: routes native vs OCR pages.
-
-Conforms to AGENTS.md section 5:
-    def to_normalized(path_or_bytes) -> NormalizedDoc: ...
-"""
-
+"""Map native PDF text and rendered OCR / visual detections into page coordinates."""
 from __future__ import annotations
 
-import io
+from math import ceil, floor
 from pathlib import Path
-from typing import Any
 
 import pymupdf
 
 from redact.entity import NormalizedDoc, Word
-from redact.extract.ocr import ocr, words_to_normalized
-from redact.gate import Engine, RoutePlan, route
+from redact.extract.ocr import ocr, pad_for_redaction, words_to_normalized
+from redact.gate import Engine, GateConfig, InputTooLarge, RoutePlan, route
 from redact.detect.visual import detect_visual_pii
 
 
@@ -45,6 +39,28 @@ def _extract_native_page_words(page: pymupdf.Page, page_index: int) -> list[Word
     return words
 
 
+def _page_words(page: pymupdf.Page, dpi: int, needs_ocr: bool) -> list[Word]:
+    """Map raster coordinates into the same unrotated PDF space as get_text."""
+    if ceil(page.rect.width * dpi / 72) * ceil(page.rect.height * dpi / 72) > GateConfig().max_pixels:
+        raise InputTooLarge("PDF page exceeds the rendering limit.")
+    pixmap = page.get_pixmap(dpi=dpi, annots=False)
+    image = pixmap.tobytes("png")
+    # A route with no regions means the whole page, even with a native text
+    # layer. Scan the whole raster also for mixed pages so no image is clipped
+    # at a region boundary, or lost after rotation.
+    words = ocr(image, page=page.number) if needs_ocr else []
+    pad_for_redaction(words)
+    words.extend(detect_visual_pii(image, page=page.number))
+    scale = pymupdf.Matrix(page.rect.width / pixmap.width, page.rect.height / pixmap.height)
+    matrix = scale * page.derotation_matrix
+    for word in words:
+        rect = pymupdf.Rect(word.x, word.y, word.x + word.w, word.y + word.h) * matrix
+        word.x, word.y = floor(rect.x0), floor(rect.y0)
+        word.w = max(1, ceil(rect.x1) - word.x)
+        word.h = max(1, ceil(rect.y1) - word.y)
+    return words
+
+
 def to_normalized(
     path_or_bytes: str | Path | bytes,
     plan: RoutePlan | None = None,
@@ -53,7 +69,7 @@ def to_normalized(
     if isinstance(path_or_bytes, (str, Path)):
         p = Path(path_or_bytes)
         if not p.exists():
-            raise FileNotFoundError(f"PDF not found: {p}")
+            raise FileNotFoundError("PDF not found")
         data = p.read_bytes()
         filename = p.name
     elif isinstance(path_or_bytes, bytes):
@@ -65,75 +81,16 @@ def to_normalized(
     if plan is None:
         plan = route(data, filename=filename)
 
-    doc = pymupdf.open(stream=data, filetype="pdf")
-    try:
+    with pymupdf.open(stream=data, filetype="pdf") as doc:
         all_words: list[Word] = []
-
-        # Map route plans by page index
-        route_map = {r.unit: r for r in plan.routes if r.locator.startswith("page:")}
-
-        for page_idx in range(len(doc)):
-            page = doc[page_idx]
-            page_route = route_map.get(page_idx)
-
-            # Native text layer extracted first whenever available
-            native_words = _extract_native_page_words(page, page_idx)
-            if native_words:
-                all_words.extend(native_words)
-                # Check for visual PII (face photos, QR codes) on the page
-                pix = page.get_pixmap(dpi=150)
-                img_bytes = pix.tobytes("png")
-                sx = page.rect.width / max(1, pix.width)
-                sy = page.rect.height / max(1, pix.height)
-                v_words = detect_visual_pii(img_bytes, page=page_idx)
-                for vw in v_words:
-                    vw.x = int(round(vw.x * sx))
-                    vw.y = int(round(vw.y * sy))
-                    vw.w = max(1, int(round(vw.w * sx)))
-                    vw.h = max(1, int(round(vw.h * sy)))
-                all_words.extend(v_words)
-
-                # If page is mixed (has native text AND large image regions), OCR image regions too
-                if page_route and page_route.engine in (Engine.OCR, Engine.BOTH):
-                    pix_ocr = page.get_pixmap(dpi=plan.ocr_dpi)
-                    img_ocr = pix_ocr.tobytes("png")
-                    scale_x = page.rect.width / max(1, pix_ocr.width)
-                    scale_y = page.rect.height / max(1, pix_ocr.height)
-                    if page_route.ocr_regions:
-                        dpi_scale = plan.ocr_dpi / 72.0
-                        for reg in page_route.ocr_regions:
-                            rx1, ry1, rx2, ry2 = [c * dpi_scale for c in reg]
-                            ocr_words = ocr(img_ocr, page=page_idx, region=(rx1, ry1, rx2, ry2))
-                            for w in ocr_words:
-                                w.x = int(round(w.x * scale_x))
-                                w.y = int(round(w.y * scale_y))
-                                w.w = max(1, int(round(w.w * scale_x)))
-                                w.h = max(1, int(round(w.h * scale_y)))
-                            all_words.extend(ocr_words)
-            else:
-                # Scanned page with no native text: rasterize in-memory and run PaddleOCR
-                pix = page.get_pixmap(dpi=plan.ocr_dpi)
-                img_bytes = pix.tobytes("png")
-                scale_x = page.rect.width / max(1, pix.width)
-                scale_y = page.rect.height / max(1, pix.height)
-
-                page_words = ocr(img_bytes, page=page_idx)
-                for w in page_words:
-                    w.x = int(round(w.x * scale_x))
-                    w.y = int(round(w.y * scale_y))
-                    w.w = max(1, int(round(w.w * scale_x)))
-                    w.h = max(1, int(round(w.h * scale_y)))
-                all_words.extend(page_words)
-
-                # Detect visual PII (photos, QR codes)
-                v_words = detect_visual_pii(img_bytes, page=page_idx)
-                for vw in v_words:
-                    vw.x = int(round(vw.x * scale_x))
-                    vw.y = int(round(vw.y * scale_y))
-                    vw.w = max(1, int(round(vw.w * scale_x)))
-                    vw.h = max(1, int(round(vw.h * scale_y)))
-                all_words.extend(v_words)
-
+        routes = {r.unit: r for r in plan.routes if r.locator.startswith("page:")}
+        for page in doc:
+            route_info = routes[page.number]
+            native = _extract_native_page_words(page, page.number)
+            all_words.extend(native)
+            # Include small embedded scans even when the page was classified
+            # native, as image-only identifiers can fit in a small area.
+            needs_ocr = (route_info.engine in (Engine.OCR, Engine.BOTH)
+                         or bool(route_info.stats.get("images")))
+            all_words.extend(_page_words(page, plan.ocr_dpi if needs_ocr else 150, needs_ocr))
         return words_to_normalized(all_words)
-    finally:
-        doc.close()
