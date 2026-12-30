@@ -10,6 +10,7 @@ from redact import pipeline
 from redact.gate import GateConfig
 from redact.runtime import restrict_network
 from redact.verify import verify_report
+from redact.writers.pdf import OversizedPDFRedaction
 
 
 def _write(path, content):
@@ -57,6 +58,8 @@ def main(argv=None):
         return 2 if count else 0
     except FileExistsError:
         print("Choose a new output directory. Existing files will not be replaced.", file=sys.stderr)
+    except OversizedPDFRedaction:
+        print("A detection covered nearly an entire PDF page. No output saved.", file=sys.stderr)
     except Exception:
         print("Operation failed. Check file format, model setup, report key and permissions.", file=sys.stderr)
     return 1

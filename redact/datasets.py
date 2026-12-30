@@ -19,7 +19,9 @@ from redact.entity import NormalizedDoc
 Visit = Callable[[str, str, str], str]
 _HEADERS = {kind.lower().replace("_", ""): kind for kind in ALL_TYPES}
 _ALIASES = {
-    "PERSON": "name fullname firstname middlename lastname surname patientname studentname customername employeename",
+    "PERSON": "name fullname firstname middlename lastname surname patientname studentname candidatename fathername mothername guardianname customername employeename",
+    "STUDENT_ID": "rollno rollnumber studentrollno studentrollnumber enrollmentno enrolmentno registrationno hallticketno",
+    "MEDICAL_RECORD_ID": "mrn uhid patientid patientno patientnumber medicalrecordnumber",
     "PHONE": "mobile mobilenumber mobileno telephone phonenumber phoneno contactnumber cellphone",
     "EMAIL": "emailaddress emailid",
     "AADHAAR": "aadhar aadhaarnumber aadharnumber aadhaarno aadharno",

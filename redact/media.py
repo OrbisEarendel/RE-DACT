@@ -1,7 +1,7 @@
 """In-memory image and PDF processing with a second pass over the output bytes.
 
-Level and category controls select coverage. For these formats selected pixels
-are always removed, optionally with labels, never replaced by synthetic text.
+Level and category controls select coverage. PDFs can insert synthetic text
+into selected Level 4 regions after removing the originals.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from redact.extract.ocr import ocr, pad_for_redaction, words_to_normalized
 from redact.extract.pdf import to_normalized as pdf_document
 from redact.policy.policy import select
 from redact.writers.image import redact_image
-from redact.writers.pdf import redact_pdf
+from redact.writers.pdf import insert_pdf_synthetic, redact_pdf
 from redact.writers.video import process_video, video_available
 
 _VISUAL = {"[PHOTO]", "[QR]", "[BARCODE]"}
@@ -59,18 +59,47 @@ def _png(image: np.ndarray) -> bytes:
     return encoded.tobytes()
 
 
+def process_pdf(data: bytes, level: int, enabled_types: set[str] | None,
+                annotate: bool, threshold: float = 0.4) -> tuple[bytes, list[Entity], list[Entity], int]:
+    source = pdf_document(data)
+    hits = _entities(source, threshold)
+    detected = len(hits)
+    operations = []
+    scans = []
+    for attempt in range(2):
+        selected = select(hits, level, enabled_types)
+        if attempt and not selected:
+            break
+        operations.extend(selected)
+        if level == 4:
+            scans.append((source, hits, selected))
+        data = redact_pdf(data, selected, source,
+                          fill_color=(1, 1, 1) if level == 4 else (0, 0, 0),
+                          annotate=annotate and level != 4 and not attempt, enabled_types=enabled_types)
+        source = pdf_document(data)
+        hits = _entities(source, threshold)
+    if level == 4 and operations:
+        output = insert_pdf_synthetic(data, scans)
+        if output != data:
+            data = output
+            hits = _entities(pdf_document(data), threshold)
+    return data, operations, hits, detected
+
+
 def process(
     data: bytes, ext: str, level: int, enabled_types: set[str] | None, annotate: bool
 ) -> tuple[bytes, list[Entity], list[Entity]]:
     """Return output, operations performed and all residual hits, even out of scope."""
     if ext == "mp4":
         return process_video(data, level, enabled_types, annotate)
-    if ext not in {"pdf", "png", "jpg", "jpeg", "bmp", "webp"}:
+    if ext == "pdf":
+        output, operations, hits, _ = process_pdf(data, level, enabled_types, annotate)
+        return output, operations, hits
+    if ext not in {"png", "jpg", "jpeg", "bmp", "webp"}:
         raise ValueError("Unsupported media format")
 
-    is_pdf = ext == "pdf"
     output = data
-    doc = pdf_document(data) if is_pdf else _image_document(_ensure_bgr_image(data))
+    doc = _image_document(_ensure_bgr_image(data))
     hits = _entities(doc)
     operations = []
     # Retry once with opaque boxes when re-extraction finds additional hits
@@ -80,13 +109,8 @@ def process(
         if attempt and not selected:
             break
         operations.extend(selected)
-        if is_pdf:
-            output = redact_pdf(output, selected, doc, annotate=annotate and not attempt,
-                                enabled_types=enabled_types)
-            doc = pdf_document(output)
-        else:
-            style = "label" if annotate and not attempt else "box"
-            output = _png(_render(_ensure_bgr_image(output), doc, selected, style))
-            doc = _image_document(_ensure_bgr_image(output))
+        style = "label" if annotate and not attempt else "box"
+        output = _png(_render(_ensure_bgr_image(output), doc, selected, style))
+        doc = _image_document(_ensure_bgr_image(output))
         hits = _entities(doc)
     return output, operations, hits

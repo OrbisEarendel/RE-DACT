@@ -331,7 +331,10 @@ def _overlaps(a: Entity, b: Entity) -> bool:
 def resolve(ents: list[Entity], text: str) -> list[Entity]:
     """Remove overlaps: higher score wins, then longer span, then type priority (same rule as
     AGENTS.md `merge()`). Free-text spans that lose are cut around the winners, not discarded."""
-    order = sorted(ents, key=lambda e: (-e.score, -(e.end - e.start), _PRIO.get(e.type, 99), e.start))
+    # An explicit account label identifies the value more directly than a card checksum.
+    accounts = {(e.start, e.end) for e in ents if e.type == T.BANK_ACCOUNT}
+    candidates = (e for e in ents if e.type != T.CARD_NUMBER or (e.start, e.end) not in accounts)
+    order = sorted(candidates, key=lambda e: (-e.score, -(e.end - e.start), _PRIO.get(e.type, 99), e.start))
     kept: list[Entity] = []
     for e in order:
         clash = [k for k in kept if _overlaps(e, k)]

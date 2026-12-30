@@ -215,7 +215,7 @@ Because OCR and GLiNER only process textual characters, visual PII cannot be det
 
 ## 6. Redaction levels and policy
 
-The level and category controls select which entity types are acted on. The table below describes text transforms. Media writers cover or remove selected regions at every level and can label the covered regions.
+The level and category controls select which entity types are acted on. The table below describes text and table transforms. PDF writers remove selected content and can insert synthetic text at Level 4 after removal. Other selected media regions use opaque coverage or removal.
 
 | Level | Name | Acts on | Transform |
 |---|---|---|---|
@@ -236,7 +236,8 @@ The level and category controls select which entity types are acted on. The tabl
 - **Regex + checksum** for fixed formats: phone (`[6-9]\d{4}\s?\d{5}`), email, PAN (`[A-Z]{5}\d{4}[A-Z]`), Aadhaar (12 digits + **Verhoeff** check). Score `1.0`.
 - **GLiNER** for names, addresses, orgs, dates, ages, job titles, etc. Default threshold `0.4`. The model predicts configured labels. Use regression tests to check coverage alongside regex and context rules.
 - **Context and corrections:** `context_rules.py` handles labeled fields. Text and table jobs can take case-sensitive literal corrections or exact-span ignore rules. The output rescan still reports detections independently of ignore rules.
-- **Merge:** overlapping spans, higher score wins, then longer span. Regex normally beats NER on the same span.
+- **Institutional identifiers:** Explicit exam roll, hall ticket and student ID labels and medical record labels such as MRN, UHID and patient ID are direct identifiers. A marks-card name label can be on the preceding line.
+- **Merge:** overlapping spans, higher score wins, then longer span. Regex normally beats NER on the same span. For identical regex spans, an explicit bank-account label takes precedence over a card checksum match.
 - **Known weak spots** (do not hide them): fragmented low-confidence addresses, "Sri Residency" tagged as an organization, bank account numbers (no checksum; use context words like "account", "A/c"), IFSC (`[A-Z]{4}0[A-Z0-9]{6}`), Kannada/Indic text.
 
 ---
@@ -302,7 +303,7 @@ Rules:
 
 ### Implementation priorities
 
-Keep verification and failure handling correct before expanding supported formats. Use `docs/IMPLEMENTATION_STATUS.md` for the current workflow and `docs/EVALUATION.md` for benchmark methodology. The optional Presidio comparison runs in a separate evaluation environment. Do not compare typed-span metrics directly with normalized-value PDF metrics.
+Keep verification and failure handling correct before expanding supported formats. Use [Getting started](docs/GETTING_STARTED.md) for setup, [Architecture](docs/ARCHITECTURE.md) for the processing flow, [Implementation status](docs/IMPLEMENTATION_STATUS.md) for tested behavior and [Evaluation](docs/EVALUATION.md) for benchmark methodology. The optional Presidio comparison runs in a separate evaluation environment. Do not compare typed-span metrics directly with normalized-value PDF metrics.
 
 ---
 

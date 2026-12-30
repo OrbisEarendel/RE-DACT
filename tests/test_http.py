@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import re
 import secrets
 import threading
 import time
@@ -30,6 +31,90 @@ def api():
 def get(url):
     with urlopen(url, timeout=10) as response:
         return json.load(response)
+
+
+def _text_job(api, raw, **options):
+    body = b'--dummy\r\nContent-Disposition: form-data; name="files"; filename="demo.txt"\r\n\r\n'
+    body += raw + b'\r\n--dummy\r\nContent-Disposition: form-data; name="options"\r\n\r\n'
+    body += json.dumps(options).encode() + b'\r\n--dummy--\r\n'
+    return Request(api + "/jobs", data=body, headers={
+        "Content-Type": "multipart/form-data; boundary=dummy",
+    })
+
+
+@pytest.mark.parametrize("category, enabled", [("CITY", ["EMAIL", "CITY"]), ("PERSON", ["EMAIL"])])
+def test_http_rejects_inactive_correction_at_upload(api, category, enabled):
+    address = "sample@example.com"
+    request = _text_job(api, address.encode(), level=1, enabled_types=enabled,
+                        rules=[{"type": category, "value": address}])
+    with pytest.raises(HTTPError) as exc:
+        get(request)
+    assert exc.value.code == 400
+    assert address.encode() not in exc.value.read()
+
+
+def test_cli_and_http_export_all_four_levels(api, tmp_path, monkeypatch):
+    from app.cli import main
+    from redact import pipeline
+    from redact.detect.regex_rules import find
+    from redact.transform import fakers
+
+    monkeypatch.setattr(pipeline, "detect", find)
+    monkeypatch.setattr(server, "_isolated", lambda job_id, files, settings: server._batch(files, settings))
+    monkeypatch.setenv("REDACT_HMAC_KEY", secrets.token_hex(32))
+    draws = 0
+
+    def generate(fake, kind):
+        nonlocal draws
+        if kind == "AGE":
+            return "47"
+        assert kind == "EMAIL"
+        draws += 1
+        return f"alias-{draws}@example.net"
+
+    monkeypatch.setattr(fakers, "generate", generate)
+    raw = b"Email: sample@example.com\nAge: 34\nEmail: sample@example.com\n"
+    source = tmp_path / "demo.txt"
+    source.write_bytes(raw)
+
+    def assert_output(data, report, level):
+        assert b"sample@example.com" not in data
+        first, age, second = data.decode().splitlines()
+        assert age == {1: "Age: 34", 2: "Age: 30s", 3: "Age: 47", 4: "Age: 47"}[level]
+        if level <= 2:
+            assert first == second == "Email: [EMAIL]"
+        else:
+            assert re.fullmatch(r"Email: alias-\d+@example.net", first)
+            assert re.fullmatch(r"Email: alias-\d+@example.net", second)
+            assert (first == second) == (level == 3)
+        assert report["level"] == level
+        assert report["entities_by_type"] == ({"EMAIL": 2} if level == 1 else {"EMAIL": 2, "AGE": 1})
+        assert report["output_hash"] == hashlib.sha256(data).hexdigest()
+        assert verify_report(report)
+
+    for level in range(1, 5):
+        out_dir = tmp_path / f"level-{level}"
+        status = main([str(source), "--level", str(level), "--out-dir", str(out_dir)])
+        report = json.loads((out_dir / "report.json").read_bytes())
+        assert status == (2 if report["residual_risk"] else 0)
+        assert_output((out_dir / "document.txt").read_bytes(), report, level)
+
+        job = get(_text_job(api, raw, level=level, enabled_types=["EMAIL", "AGE"], preview=True))
+        base = api + "/jobs/" + job["id"]
+        try:
+            deadline = time.monotonic() + 10
+            while (job := get(base))["status"] == "running":
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
+            assert job["files"][0]["status"] == "done"
+            previews = job["files"][0]["preview"]["levels"]
+            assert len(previews) == 4 and "Age: 30s" in previews[1]
+            with urlopen(base + "/file/0", timeout=10) as response:
+                data = response.read()
+            assert previews[level - 1] == data.decode()
+            assert_output(data, get(base + "/report/0"), level)
+        finally:
+            get(Request(base, method="DELETE"))
 
 
 def test_http_isolated_batch(api, monkeypatch):

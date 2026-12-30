@@ -89,6 +89,27 @@ def find_bank_account(text: str) -> list[Entity]:
     return out
 
 
+_RECORD_ID = (
+    r"(?<!\w)(?:%s)\b\.?(?:[ \t]*[:#=][ \t]*(?:\r?\n[ \t]*)?|[ \t]*\r?\n[ \t]*|[ \t]+)"
+    r"(?=[A-Z0-9./-]{0,31}[0-9])(?P<id>[A-Z0-9]+(?:[-./][A-Z0-9]+)*)(?![\w./-])"
+)
+_RECORD_FIELDS = (
+    (T.STUDENT_ID, re.compile(_RECORD_ID % (
+        r"(?:(?:student|exam(?:ination)?)[ \t]+)?(?:roll|seat|hall[ \t]+ticket|enrol[l]?ment|admission)"
+        r"[ \t]*(?:number|no\b|id)|student[ \t]+(?:id|number)|(?:roll|hall[ \t]+ticket)(?=[ \t]*[:#])"
+    ), re.I)),
+    (T.MEDICAL_RECORD_ID, re.compile(_RECORD_ID % (
+        r"mrn|uhid|patient[ \t]+(?:id|number|no\b)|medical[ \t]+record[ \t]+(?:id|number|no\b)"
+        r"|(?:opd|ipd)[ \t]+(?:id|number|no\b)"
+    ), re.I)),
+)
+
+
+def find_record_ids(text: str) -> list[Entity]:
+    return [_e(kind, *match.span("id"), 1.0) for kind, pattern in _RECORD_FIELDS
+            for match in pattern.finditer(text) if len(match["id"]) <= 32]
+
+
 _PASSPORT_RE = re.compile(
     r"(?<![A-Za-z0-9])[A-PR-WYa-pr-wy][1-9][0-9][ ]?[0-9]{4}[1-9](?![A-Za-z0-9])"
 )
@@ -414,6 +435,7 @@ def _line_span(value: str, base: int, stop_at_comma: bool = False):
 
 
 _LINE_VALUE = r"(?P<v>(?:[^\n\r;|\t ]|[ ](?![ ]))+)"
+_ADDRESS_CONTINUATION = re.compile(r"[ \t]*\r?\n[ \t]*(?P<line>[^\r\n:=;|\t]{1,100})(?=\r?$)", re.M)
 
 
 def _label_re(generic: str, compound: str, value: str) -> re.Pattern:
@@ -451,10 +473,16 @@ _NONE = frozenset()
 
 
 _REL = (
-    r"student|candidate|applicant|employee|patient|customer|member|account[ \t]+holder|"
+    r"student|candidate|pupil|examinee|applicant|employee|patient|customer|member|account[ \t]+holder|"
     r"card[ \t]*holder|nominee|beneficiary|passenger|owner|author|complainant|witness|guardian|"
     r"parent|father|mother|spouse|husband|wife|mentor|guide|faculty|teacher|principal|hod|"
     r"manager|contact(?:[ \t]+person)?|referee|emergency[ \t]+contact"
+)
+
+_FORM_NAME_RE = re.compile(
+    r"^[ \t]*(?:(?:student|candidate|pupil|examinee|father|mother|guardian|patient)(?:['’]s)?[ \t]+name"
+    r"|name[ \t]+of[ \t]+(?:the[ \t]+)?(?:student|candidate|pupil|examinee|father|mother|guardian|patient))"
+    r"(?:[ \t]*[:=]?[ \t]*\r?\n[ \t]*|[ \t]+)" + _LINE_VALUE, re.I | re.M,
 )
 
 # (type, regex, kind, score).  kind: "name", "line", "words<N>", or "regex" (value group used as is)
@@ -517,6 +545,10 @@ def find_labelled_fields(text: str) -> list[Entity]:
     """"Label: value" fields: names, address, city, organisation, job title, gender, blood group,
     religion, caste, disability, health info, financial amounts. The value only is reported."""
     out = []
+    for match in _FORM_NAME_RE.finditer(text):
+        span = _word_span(_cut_at_next_label(match["v"]), match.start("v"), name_rules=True, max_tokens=6)
+        if span and len(text[slice(*span)].split()) >= 2:
+            out.append(_e(T.PERSON, *span, .85))
     for etype, rx, kind, score, excl in _FIELDS:
         pos = 0
         while True:
@@ -532,6 +564,14 @@ def find_labelled_fields(text: str) -> list[Entity]:
                     sp = _word_span(v, base, name_rules=False, max_tokens=int(kind[5:]))
                 elif kind in ("line", "line1"):
                     sp = _line_span(v, base, stop_at_comma=(kind == "line1"))
+                    if etype == T.ADDRESS and sp and text[sp[1]:m.end("v")].strip() == ",":
+                        tail = _ADDRESS_CONTINUATION.match(text, m.end("v"))
+                        if tail:
+                            continuation = _line_span(tail["line"], tail.start("line"))
+                            words = tail["line"].split()
+                            if (continuation and "  " not in tail["line"].strip()
+                                    and 1 <= len(words) <= 8 and all(not w[0].islower() for w in words)):
+                                sp = (sp[0], continuation[1])
                     if sp and etype == T.DISABILITY and text[sp[0]:sp[1]].lower() in _NULLS:
                         sp = None
                 else:
@@ -577,7 +617,7 @@ def find_titled_names(text: str) -> list[Entity]:
 
 
 _DETECTORS = (
-    find_aadhaar_unverified, find_aadhaar_vid, find_bank_account, find_passport, find_voter_id,
+    find_aadhaar_unverified, find_aadhaar_vid, find_bank_account, find_record_ids, find_passport, find_voter_id,
     find_abha_number, find_imei, find_pin_code, find_card_extras, find_social_handle, find_geo,
     find_dates, find_age, find_labelled_fields, find_titled_names,
 )

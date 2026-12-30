@@ -163,10 +163,10 @@ def process_workbook(data: bytes, visit: Visit, writing: bool, *, visit_image=No
     for index, sheet in enumerate(source.worksheets, 1):
         target = book.create_sheet(sheet.title) if writing else None
         _sheet(sheet, index, visit, target)
-        for image in sheet._images:
+        for picture_id, image in enumerate(sheet._images, 1):
             if writing:
                 replacement = visit_image(clean_png(picture_bytes(image)))
-                target.add_image(rebuild_picture(image, replacement))
+                target.add_image(rebuild_picture(image, replacement, picture_id))
             else:
                 visit_image(picture_bytes(image))
         if writing:

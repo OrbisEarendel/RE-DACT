@@ -64,16 +64,26 @@ def test_public_pdf_value_scoring(tmp_path, monkeypatch):
 
 def test_repeated_documents_and_optional_baseline_use_identical_cases(monkeypatch):
     from eval import run_eval as runner
-    seen = []
+    seen = {"full": [], "presidio": []}
 
-    def baseline(text):
-        seen.append(text)
-        return runner.find_regex(text)
+    def record(key):
+        def predict(text):
+            seen[key].append(text)
+            return runner.find_regex(text)
 
-    monkeypatch.setattr(runner, "_presidio", lambda: baseline)
-    result = run_eval(detector="rules", presidio=True)
-    assert len(seen) == result["documents"] == len(runner.EXAMPLES)
-    assert result["rules"]["strict"] == result["presidio"]["strict"]
+        return predict
+
+    monkeypatch.setattr(runner, "_gliner", lambda: record("full"))
+    monkeypatch.setattr(runner, "_presidio", lambda: record("presidio"))
+    result = run_eval(detector="both", presidio=True)
+    examples = [runner._example(case)[0] for case in runner.EXAMPLES]
+    for key, calls in seen.items():
+        assert len(calls) == result["documents"] + 1
+        assert calls[0] not in examples
+        assert calls[1:] == examples
+        assert result[key]["model_setup_seconds"] >= 0
+        assert result[key]["warmup_seconds"] >= 0
+        assert result["rules"]["strict"] == result[key]["strict"]
     breakdown = result["rules"]["strict_by_type"].values()
     assert sum(m["support"] for m in breakdown) == result["rules"]["strict"]["support"]
     assert sum(m["predicted"] for m in breakdown) == result["rules"]["strict"]["predicted"]

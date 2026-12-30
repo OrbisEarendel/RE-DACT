@@ -136,6 +136,13 @@ def _presidio():
     return predict
 
 
+def _gliner():
+    from redact.detect.gliner_ner import get_gliner_model
+
+    get_gliner_model()
+    return detect
+
+
 def _coverage(text, predictions, gold, counts):
     """Character coverage proxy for the policy only. No assumptions about final output."""
     expected = bytearray(len(text))
@@ -190,6 +197,18 @@ def _evaluate(cases, predict, pdf):
     return result
 
 
+def _evaluate_model(cases, create_predictor, pdf):
+    start = perf_counter()
+    predict = create_predictor()
+    initialized = perf_counter()
+    predict("Synthetic warm-up. Email: warmup@example.invalid")
+    warmed = perf_counter()
+    result = _evaluate(cases, predict, pdf)
+    result["model_setup_seconds"] = round(initialized - start, 4)
+    result["warmup_seconds"] = round(warmed - initialized, 4)
+    return result
+
+
 def run_eval(dataset="dummy", *, detector="full", limit=None, presidio=False):
     if detector not in ("rules", "full", "both") or (limit is not None and limit < 1):
         raise ValueError("Invalid evaluation settings")
@@ -210,9 +229,9 @@ def run_eval(dataset="dummy", *, detector="full", limit=None, presidio=False):
     if detector in ("rules", "both"):
         result["rules"] = _evaluate(cases, find_regex, pdf)
     if detector in ("full", "both"):
-        result["full"] = _evaluate(cases, detect, pdf)
+        result["full"] = _evaluate_model(cases, _gliner, pdf)
     if presidio:
-        result["presidio"] = _evaluate(cases, _presidio(), pdf)
+        result["presidio"] = _evaluate_model(cases, _presidio, pdf)
     return result
 
 
