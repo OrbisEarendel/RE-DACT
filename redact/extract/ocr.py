@@ -35,10 +35,14 @@ def get_ocr_engine(lang: str = "en"):
     """Lazy singleton for PaddleOCR engine to avoid re-initializing weights on every call."""
     global _OCR_ENGINE
     if _OCR_ENGINE is None:
+        from redact.runtime import ocr_paths
+        det, rec = ocr_paths()
         from paddleocr import PaddleOCR
 
         _OCR_ENGINE = PaddleOCR(
-            lang=lang,
+            text_detection_model_dir=str(det),
+            text_recognition_model_dir=str(rec),
+            cpu_threads=2,
             use_doc_orientation_classify=False,
             use_doc_unwarping=False,
             use_textline_orientation=False,
@@ -51,10 +55,10 @@ def _to_numpy_image(image: str | Path | bytes | Image.Image | np.ndarray) -> np.
     if isinstance(image, (str, Path)):
         img_path = str(image)
         if not os.path.exists(img_path):
-            raise FileNotFoundError(f"Image file does not exist: {img_path}")
+            raise FileNotFoundError("Image file does not exist")
         img = cv2.imread(img_path)
         if img is None:
-            raise ValueError(f"Failed to read image from path: {img_path}")
+            raise ValueError("Failed to read image")
         return img
 
     if isinstance(image, bytes):
@@ -222,6 +226,23 @@ def ocr(
                     words.append(w)
 
     return words
+
+
+def pad_for_redaction(words: list[Word]) -> None:
+    """Expand approximate OCR rectangles before rendering opaque masks.
+
+    Character-based boxes can leave parts of wide glyphs visible on either
+    side, particularly punctuation within phone numbers and email addresses.
+    Keep this margin separate from native PDF geometry and source extraction.
+    Both writers clip the resulting masks to the page/image.
+    """
+    for word in words:
+        horizontal = max(2, round(word.h * .45))
+        vertical = max(1, round(word.h * .10))
+        word.x -= horizontal
+        word.y -= vertical
+        word.w += 2 * horizontal
+        word.h += 2 * vertical
 
 
 def words_to_normalized(words: list[Word]) -> NormalizedDoc:

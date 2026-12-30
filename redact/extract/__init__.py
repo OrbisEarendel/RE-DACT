@@ -1,23 +1,22 @@
 """RE-DACT extraction package.
 
 Connects Alan's router/gate to format-specific extractors:
-- Plaintext / CSV: native text extraction
+- Plaintext, CSV, TSV, JSON and XLSX: native extraction with position references
 - Image (PNG, JPG, HEIC): PaddleOCR extraction
 - PDF: router-directed native text extraction and/or page OCR
 """
 
 from __future__ import annotations
 
-import io
 from pathlib import Path
-from typing import Any
 
-from redact.entity import NormalizedDoc, Word
+from redact.datasets import to_normalized as dataset_to_normalized
+from redact.entity import NormalizedDoc
 from redact.extract.image import to_normalized as image_to_normalized
 from redact.extract.ocr import ocr, words_to_normalized
 from redact.extract.pdf import to_normalized as pdf_to_normalized
 from redact.extract.text import to_normalized as text_to_normalized
-from redact.gate import Format, RoutePlan, route, route_path
+from redact.gate import Format, RoutePlan, route
 
 
 def to_normalized(
@@ -52,11 +51,13 @@ def extract(
         doc = image_to_normalized(data)
     elif plan.format == Format.PDF:
         doc = pdf_to_normalized(data, plan=plan)
-    elif plan.format in (Format.TEXT, Format.CSV, Format.JSON):
+    elif plan.format in (Format.CSV, Format.JSON, Format.XLSX):
+        ext = "tsv" if fname.lower().endswith(".tsv") else plan.format.value
+        doc = dataset_to_normalized(data, ext, plan.encoding or "utf-8")
+    elif plan.format == Format.TEXT:
         doc = text_to_normalized(data, encoding=plan.encoding or "utf-8")
     else:
-        # Fallback to plain text decode if supported
-        doc = text_to_normalized(data, encoding=plan.encoding or "utf-8")
+        raise ValueError("Unsupported extraction format")
 
     return doc, plan
 

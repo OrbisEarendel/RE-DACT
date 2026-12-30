@@ -9,7 +9,7 @@ Conforms to AGENTS.md section 10:
 from __future__ import annotations
 
 from redact.entity import Entity
-from redact.verify.report import build_report, input_hash, output_hash
+from redact.verify.report import build_report
 
 
 def audit_log(
@@ -17,7 +17,7 @@ def audit_log(
     output_bytes: bytes,
     level: int,
     ents: list[Entity],
-    residual: int = 0,
+    residual: int | None = None,
 ) -> dict:
     """Create an audit log entry (types and counts only, no raw PII).
 
@@ -26,7 +26,7 @@ def audit_log(
         output_bytes: Redacted output document bytes.
         level: Redaction level (1-4).
         ents: List of entities that were redacted.
-        residual: Count of residual PII found on re-scan.
+        residual: Count of residual PII found on re-scan, or None if unchecked.
 
     Returns:
         dict: Audit log entry with hashes, level, counts - no raw values.

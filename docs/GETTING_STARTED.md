@@ -2,7 +2,7 @@
 
 ## Overview
 
-RE-DACT is an offline document de-identification tool that redacts/masks/anonymizes sensitive data from text, images, and PDFs. It runs **100% offline** with no network calls at runtime.
+RE-DACT is an offline document de-identification tool that redacts/masks/anonymizes sensitive data from text, images, and PDFs. Set up the model caches once before running jobs offline.
 
 ## Quick Start (Local)
 
@@ -23,8 +23,11 @@ uv venv --python 3.12
 source .venv/bin/activate.fish
 
 # Install dependencies
-uv pip install torch --index-url https://download.pytorch.org/whl/cpu
+uv pip install torch==2.9.1+cpu --index-url https://download.pytorch.org/whl/cpu
 uv pip install -r requirements.txt
+
+# Copy the value-free environment template and set a signing key locally if needed
+cp .env.example .env
 
 # Download models (one-time, needs internet)
 python scripts/download_models.py
@@ -36,11 +39,10 @@ pytest -q
 ### Run the application
 
 ```bash
-# Streamlit UI (offline mode, localhost)
-streamlit run app.py
+python server.py
 ```
 
-The UI will be available at `http://localhost:8501`.
+The UI will be available at `http://127.0.0.1:8000`.
 
 ## Architecture
 
@@ -74,25 +76,14 @@ input file
 | `policy.policy` | PII level table + `select()` function |
 | `eval/run_eval.py` | Precision/Recall/F1 evaluation harness |
 
-## Testing
+## Testing and evaluation
 
-```bash
-# Run test suite
+```fish
 pytest -q
-
-# Expected: 491 passed, 5 failed (PaddlePaddle Windows env issue)
-# Core functionality: 100% pass
+python eval/run_eval.py --dataset dummy --detector both
 ```
 
-## Evaluation
-
-```bash
-# Run evaluation harness
-python eval/run_eval.py
-
-# Outputs Precision/Recall/F1 comparison against Presidio baseline
-# and dummy Indian-document set metrics
-```
+See the [evaluation guide](EVALUATION.md) for dataset scoring and the optional Presidio comparison.
 
 ## Security
 
@@ -112,3 +103,11 @@ python eval/run_eval.py
 - Rule 8: Every detector/transform ships with tests
 - Rule 9: No new dependency without asking
 - Rule 10: Do not claim a feature works until tests show it
+## Container build behind a trusted proxy
+
+Use the host's trusted CA bundle as a BuildKit secret if HTTPS package or model requests require the proxy CA. The bundle is mounted during the build steps.
+
+```fish
+docker build --secret id=build_ca,src=/etc/ssl/certs/ca-certificates.crt -t redact:local .
+docker compose config --quiet
+```

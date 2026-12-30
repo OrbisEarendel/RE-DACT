@@ -19,9 +19,8 @@ import numpy as np
 from PIL import Image
 
 from redact.entity import Entity, NormalizedDoc, Word
-from redact.detect.visual import _ensure_bgr_image, detect_visual_pii
-from redact.extract.ocr import to_normalized
-from redact.detect import detect
+from redact.detect.visual import _ensure_bgr_image
+from redact.policy.policy import select
 
 
 def _find_words_for_entities(
@@ -73,7 +72,7 @@ def redact_image(
 
     # 2. Collect any visual PII words (faces, QR codes) passed in words list
     for w in words:
-        if w.text in ("[PHOTO]", "[QR]"):
+        if w.text in ("[PHOTO]", "[QR]", "[BARCODE]"):
             targets.append((w.x, w.y, w.w, w.h, w.text[1:-1]))
 
     # Deduplicate boxes
@@ -107,14 +106,14 @@ def redact_image(
             img_out[y1:y2, x1:x2] = blurred
         else:
             # Solid black rectangle
-            cv2.rectangle(img_out, (x1, y1), (x2, y2), (0, 0, 0), thickness=-1)
+            cv2.rectangle(img_out, (x1, y1), (x2 - 1, y2 - 1), (0, 0, 0), thickness=-1)
 
             if style == "label" and box_w >= 30 and box_h >= 14:
                 font_scale = min(0.45, max(0.25, box_h / 30.0))
                 cv2.putText(
-                    img_out,
+                    img_out[y1:y2, x1:x2],
                     label[:10],
-                    (x1 + 2, y1 + int(box_h * 0.7)),
+                    (2, int(box_h * 0.7)),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     font_scale,
                     (255, 255, 255),
@@ -130,39 +129,19 @@ def redact_image_pipeline(
     style: str = "box",
     detect_visual: bool = True,
     threshold: float = 0.4,
+    *,
+    level: int = 4,
+    enabled_types: set[str] | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
-    """End-to-end image redaction pipeline: OCR + GLiNER + Visual PII + Redaction.
+    """Process a local array. Use media.process for verified encoded outputs."""
+    from redact.media import _entities, _image_document, _render
 
-    Returns:
-        tuple[np.ndarray, dict]: (redacted_bgr_image, audit_stats)
-    """
-    img_bgr = _ensure_bgr_image(image)
-
-    # 1. OCR -> NormalizedDoc
-    doc = to_normalized(img_bgr)
-    words: list[Word] = [ref for _, _, ref in doc.spans if isinstance(ref, Word)]
-
-    # 2. Text PII detection via GLiNER / Regex
-    ents = detect(doc.text, threshold=threshold)
-
-    # 3. Visual PII detection (Face photos + QR codes) via OpenCV
-    visual_words: list[Word] = []
-    if detect_visual:
-        visual_words = detect_visual_pii(img_bgr)
-        words.extend(visual_words)
-
-    # 4. Redact image
-    redacted = redact_image(img_bgr, words, ents, doc, style=style)
-
-    # Compile non-PII audit statistics
+    img = _ensure_bgr_image(image)
+    doc = _image_document(img, detect_visual)
+    selected = select(_entities(doc, threshold), level, enabled_types)
+    redacted = _render(img, doc, selected, style)
     stats: dict[str, int] = {}
-    for e in ents:
-        stats[e.type] = stats.get(e.type, 0) + 1
-    for vw in visual_words:
-        v_type = vw.text.strip("[]").lower()
-        stats[v_type] = stats.get(v_type, 0) + 1
-
-    return redacted, {
-        "total_redactions": len(ents) + len(visual_words),
-        "types": stats,
-    }
+    for ent in selected:
+        key = ent.type.strip("[]").lower() if ent.source == "visual" else ent.type
+        stats[key] = stats.get(key, 0) + 1
+    return redacted, {"total_redactions": len(selected), "types": stats}

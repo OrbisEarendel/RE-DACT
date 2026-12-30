@@ -15,3 +15,4 @@ models/
 test_output.txt
 test_summary.txt
 test_*.txt
+/UNRESOLVED.local.md

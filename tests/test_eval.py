@@ -1,0 +1,67 @@
+"""Synthetic examples for evaluation semantics and confidentiality."""
+import json
+
+import pytest
+
+from eval.run_eval import compute_metrics, run_eval
+
+
+def test_metrics_exact_relaxed_and_multiset():
+    expected = [{"type": "PERSON", "start": 0, "end": 5}]
+    predicted = [{"type": "person", "start": 0, "end": 1}]
+    assert compute_metrics(predicted, expected)["f1"] == 0
+    assert compute_metrics(predicted, expected, relaxed=True)["f1"] == 1
+    assert compute_metrics(predicted * 2, expected, relaxed=True)["precision"] == 0.5
+    assert compute_metrics(expected * 2, expected)["precision"] == 0.5
+    assert compute_metrics(predicted, [])["precision"] == 0
+    assert compute_metrics(predicted, [])["f1"] == 0
+    assert compute_metrics([], expected)["f1"] == 0
+    assert compute_metrics([], [])["f1"] == 1
+
+
+def test_custom_dataset_metrics_are_aggregated_without_values(tmp_path):
+    dataset = tmp_path / "example.json"
+    dataset.write_text(json.dumps([
+        {"text": "sample@example.test", "entities": [{"type": "EMAIL", "start": 0, "end": 19}]},
+        {"text": "other@example.test", "entities": []},
+    ]))
+    result = run_eval(str(dataset), detector="rules")
+    score = result["rules"]["strict"]
+    assert score["precision"] == 0.5 and score["recall"] == 1
+    assert score["support"] == 1 and score["f1"] == 0.6667
+    assert "sample" not in json.dumps(result)
+    assert "example.test" not in json.dumps(result)
+    assert "presidio" not in result
+
+
+@pytest.mark.parametrize("rows", [[], [{"text": "Test", "entities": [{"type": "EMAIL", "start": 0, "end": 6}]}]])
+def test_empty_or_invalid_datasets_rejected(tmp_path, rows):
+    dataset = tmp_path / "cases.json"
+    dataset.write_text(json.dumps(rows))
+    with pytest.raises(ValueError):
+        run_eval(str(dataset), detector="rules")
+
+
+def test_public_pdf_value_scoring():
+    result = run_eval("pdf-easy", detector="rules", limit=1)
+    assert result["documents"] == 1
+    assert result["rules"]["value_matches"]["support"] > 0
+    assert "strict" not in result["rules"]
+
+
+def test_repeated_documents_and_optional_baseline_use_identical_cases(monkeypatch):
+    from eval import run_eval as runner
+    seen = []
+
+    def baseline(text):
+        seen.append(text)
+        return runner.find_regex(text)
+
+    monkeypatch.setattr(runner, "_presidio", lambda: baseline)
+    result = run_eval(detector="rules", presidio=True)
+    assert len(seen) == result["documents"] == len(runner.EXAMPLES)
+    assert result["rules"]["strict"] == result["presidio"]["strict"]
+    breakdown = result["rules"]["strict_by_type"].values()
+    assert sum(m["support"] for m in breakdown) == result["rules"]["strict"]["support"]
+    assert sum(m["predicted"] for m in breakdown) == result["rules"]["strict"]["predicted"]
+    assert result["rules"]["policy_coverage"]["L1"]["covered_gold_chars"] > 0

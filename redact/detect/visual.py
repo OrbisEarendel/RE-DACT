@@ -1,15 +1,15 @@
-"""RE-DACT visual PII detector module (Face/Photo & QR Codes).
+"""RE-DACT visual PII detector module (Faces, QR codes and barcodes).
 
 Detects non-text visual personal identifiers using OpenCV:
   * Frontal face detection via built-in Haar Cascade.
   * QR Code detection via built-in cv2.QRCodeDetector.
-  * Returns list[Word] tagged as '[PHOTO]' or '[QR]' so they seamlessly integrate with Word-level writers.
+  * Returns list[Word] tagged as '[PHOTO]' or '[QR]' or '[BARCODE]' so they seamlessly integrate with Word-level writers.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from threading import local
 
 import cv2
 import numpy as np
@@ -20,10 +20,7 @@ from redact.entity import Word
 
 def _ensure_bgr_image(image: str | Path | bytes | Image.Image | np.ndarray) -> np.ndarray:
     if isinstance(image, (str, Path)):
-        img = cv2.imread(str(image))
-        if img is None:
-            raise ValueError(f"Failed to load image from path: {image}")
-        return img
+        return _ensure_bgr_image(Path(image).read_bytes())
     if isinstance(image, bytes):
         arr = np.frombuffer(image, dtype=np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
@@ -42,25 +39,21 @@ def _ensure_bgr_image(image: str | Path | bytes | Image.Image | np.ndarray) -> n
     raise TypeError(f"Unsupported image type: {type(image)}")
 
 
-_FACE_CASCADE = None
-_QR_DETECTOR = None
+# OpenCV detectors retain mutable state. Keep them local to the worker.
+_detectors = local()
 
 
 def _get_face_cascade() -> cv2.CascadeClassifier:
-    """Lazy singleton for Haar cascade to avoid repeated XML parsing from disk."""
-    global _FACE_CASCADE
-    if _FACE_CASCADE is None:
-        cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-        _FACE_CASCADE = cv2.CascadeClassifier(cascade_path)
-    return _FACE_CASCADE
+    if not hasattr(_detectors, "face"):
+        path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+        _detectors.face = cv2.CascadeClassifier(path)
+    return _detectors.face
 
 
 def _get_qr_detector() -> cv2.QRCodeDetector:
-    """Lazy singleton for QRCodeDetector."""
-    global _QR_DETECTOR
-    if _QR_DETECTOR is None:
-        _QR_DETECTOR = cv2.QRCodeDetector()
-    return _QR_DETECTOR
+    if not hasattr(_detectors, "qr"):
+        _detectors.qr = cv2.QRCodeDetector()
+    return _detectors.qr
 
 
 def detect_faces(image: str | Path | bytes | Image.Image | np.ndarray, page: int = 0) -> list[Word]:
@@ -92,36 +85,33 @@ def detect_faces(image: str | Path | bytes | Image.Image | np.ndarray, page: int
     return face_words
 
 
-def detect_qrcodes(image: str | Path | bytes | Image.Image | np.ndarray, page: int = 0) -> list[Word]:
-    """Detect QR codes using OpenCV QRCodeDetector."""
-    img = _ensure_bgr_image(image)
-    detector = _get_qr_detector()
-    retval, points = detector.detect(img)
+def _code_boxes(img: np.ndarray, detector, label: str, page: int) -> list[Word]:
+    # Detect geometry only. Never decode or retain the payload.
+    if min(img.shape[:2]) < 21:
+        return []
+    found, polygons = detector.detectMulti(img)
+    if not found:
+        found, polygons = detector.detect(img)
+    if not found:
+        return []
+    words = []
+    for polygon in polygons:
+        x, y, width, height = cv2.boundingRect(polygon)
+        words.append(Word(label, x, y, width, height, 0.99, page))
+    return words
 
-    qr_words: list[Word] = []
-    if retval and points is not None:
-        pts = points[0]
-        x1 = int(round(min(p[0] for p in pts)))
-        y1 = int(round(min(p[1] for p in pts)))
-        x2 = int(round(max(p[0] for p in pts)))
-        y2 = int(round(max(p[1] for p in pts)))
-        qr_words.append(
-            Word(
-                text="[QR]",
-                x=x1,
-                y=y1,
-                w=max(1, x2 - x1),
-                h=max(1, y2 - y1),
-                conf=0.99,
-                page=page,
-            )
-        )
-    return qr_words
+
+def detect_qrcodes(image: str | Path | bytes | Image.Image | np.ndarray, page: int = 0) -> list[Word]:
+    return _code_boxes(_ensure_bgr_image(image), _get_qr_detector(), "[QR]", page)
+
+
+def detect_barcodes(image: str | Path | bytes | Image.Image | np.ndarray, page: int = 0) -> list[Word]:
+    """Locate linear barcodes supported by the installed OpenCV detector."""
+    if not hasattr(_detectors, "barcode"):
+        _detectors.barcode = cv2.barcode_BarcodeDetector()
+    return _code_boxes(_ensure_bgr_image(image), _detectors.barcode, "[BARCODE]", page)
 
 
 def detect_visual_pii(image: str | Path | bytes | Image.Image | np.ndarray, page: int = 0) -> list[Word]:
-    """Detect all visual PII (faces and QR codes) on an image."""
-    visual_words: list[Word] = []
-    visual_words.extend(detect_faces(image, page=page))
-    visual_words.extend(detect_qrcodes(image, page=page))
-    return visual_words
+    img = _ensure_bgr_image(image)
+    return detect_faces(img, page) + detect_qrcodes(img, page) + detect_barcodes(img, page)
