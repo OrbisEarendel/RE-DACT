@@ -99,6 +99,7 @@ _L1 = {
     "IMEI",
     # Visual biometrics (IT Rules 2011 Rule 3(vi))
     "[PHOTO]",          # Face / portrait detected via OpenCV Haar cascade
+    "[BARCODE]",
     "[QR]",             # QR code (may encode Aadhaar biometric data)
 }
 

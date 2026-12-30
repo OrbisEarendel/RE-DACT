@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RE-DACT®</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
 :root{
   --bg:#000000;
@@ -176,17 +175,19 @@ h1{font-size:clamp(32px,4.5vw,56px);font-weight:700;letter-spacing:-0.035em;line
 <script>
 const API={
   async health(){const c=new AbortController();setTimeout(()=>c.abort(),1500);const r=await fetch('/api/health',{signal:c.signal});if(!r.ok)throw 0;return r.json()},
-  async start(files,opt){const f=new FormData();files.forEach(x=>f.append('files',x.file,x.file.name));f.append('options',JSON.stringify(opt));const r=await fetch('/api/jobs',{method:'POST',body:f});if(!r.ok)throw 0;return r.json()},
+  async start(files,opt){const f=new FormData();files.forEach((x,i)=>f.append('files',x.file,'input-'+(i+1)+'.'+x.ext));f.append('options',JSON.stringify(opt));const r=await fetch('/api/jobs',{method:'POST',body:f});if(!r.ok)throw 0;return r.json()},
   async job(id){const r=await fetch('/api/jobs/'+id);if(!r.ok)throw 0;return r.json()},
-  async save(id){const r=await fetch('/api/jobs/'+id+'/save',{method:'POST'});if(!r.ok)throw 0;return r.json()},
-  async open(id){await fetch('/api/jobs/'+id+'/open',{method:'POST'})}
+  async discard(id){
+    const r=await fetch('/api/jobs/'+encodeURIComponent(id),{method:'DELETE'});
+    if(!r.ok)throw new Error('Could not clear job');
+  }
 };
 
 const LEVELS=[
   ['L1 Light','Direct identifiers: Names, Aadhaar, PAN, Passport, USN, Phone, Email, Bank accounts, Cards, UPI, Biometric Photos & QR are masked.'],
   ['L2 Medium','L1 direct identifiers are masked, plus quasi-identifiers are generalised (e.g. age 34 to 30s, dates to month/year, surgeon to Doctor).'],
   ['L3 Strong','L2 plus location, city, residential address, pin codes and organisational data are redacted or pseudonymised.'],
-  ['L4 Synthetic','Full differential privacy: all sensitive data across L1–L3 are replaced with realistic synthetic values breaking cross-field links.']
+  ['L4 Synthetic','Replace selected text values with synthetic values. Image, PDF and video areas are covered or removed.']
 ];
 
 const SAMPLE=[
@@ -202,23 +203,22 @@ const SAMPLE=[
   ').'
 ];
 
-const TYPES={txt:'t',md:'t',log:'t',json:'t',csv:'s',tsv:'s',xlsx:'s',xls:'s',docx:'d',pdf:'d',png:'i',jpg:'i',jpeg:'i',tiff:'i',bmp:'i',mp4:'v',mov:'v',mkv:'v'};
+const TYPES={txt:'t',log:'t',json:'t',csv:'s',tsv:'s',xlsx:'s',pdf:'d',png:'i',jpg:'i',jpeg:'i',mp4:'v'};
 const GLYPH={t:'<path d="M9 12h6M9 16h4"/>',d:'<path d="M9 12h6M9 15h6M9 18h4"/>',s:'<path d="M9 11h6v7H9zM9 14.5h6M12 11v7"/>',i:'<circle cx="10.5" cy="12.5" r="1"/><path d="M8 18l3-3 2 2 2-2 1 3"/>',v:'<path d="M10 11.5v6l5-3z"/>'};
 const icon=e=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>${GLYPH[TYPES[e]||'t']}</svg>`;
 
-const S={step:'files',files:[],level:0,eng:null,job:null,msg:'',sel:0,saved:'',id:null};
+const S={step:'files',files:[],level:0,eng:null,job:null,msg:'',sel:0,id:null,disabledTypes:new Set(),preview:false,annotate:false,rule:null,previewLevel:0};
 let uid=0,poll=null;
 const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const ext=n=>(n.split('.').pop()||'').toLowerCase();
 const size=b=>b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':(b/1048576).toFixed(1)+' MB';
-const ok=e=>TYPES[e]&&(TYPES[e]!=='v'||(S.eng&&S.eng.video));
+const ok=e=>Boolean(S.eng?.formats.includes(e));
 
 function addFiles(list){
   let bad=[];
   for(const f of list){
     const e=ext(f.name);
     if(!ok(e)){bad.push(f.name);continue}
-    if(S.files.some(x=>x.file.name===f.name&&x.file.size===f.size&&x.file.lastModified===f.lastModified))continue;
     S.files.push({id:++uid,file:f,ext:e});
   }
   S.msg=bad.length?`Unsupported: ${bad.slice(0,3).join(', ')}`:'';
@@ -247,8 +247,8 @@ const V={
     const list=n?`<div class="list">${S.files.map(f=>`<div class="row">${icon(f.ext)}<div class="n"><div>${esc(f.file.name)}</div><small>${f.ext.toUpperCase()} · ${size(f.file.size)}</small></div><button class="x" data-rm="${f.id}" aria-label="Remove">×</button></div>`).join('')}</div>`:'';
     return `
       <div class="eyebrow">LOCAL PII REDACTION</div>
-      <h1>Your data. Zero leaks.</h1>
-      <p class="lead">Strip personal identifiers from PDFs, documents, spreadsheets, and images. Everything runs strictly on this machine.</p>
+      <h1>Redact documents</h1>
+      <p class="lead">Strip personal identifiers from PDFs, documents, spreadsheets, and images. Processing runs on the RE-DACT server.</p>
       ${n
         ? `<div class="drop sm" data-pick><span>${n} file${n>1?'s':''} queued. Drop more anywhere or click to add.</span><button class="btn" type="button">Add Files</button></div>`
         : `<div class="drop" data-pick><p>Drag files here or click to browse.<br>PDF, Text, Excel, CSV, JSON, PNG, JPG</p><button class="btn p" type="button">Select Files</button></div>`
@@ -271,11 +271,16 @@ const V={
           <div class="tag">ACTIVE POLICY · ${L[0]}</div>
           <p>${L[1]}</p>
           <div class="ex-box">
-            <small>Original</small><p>${mk(null)}</p>
-            <small>Redacted Output</small><p>${mk(S.level)}</p>
+            <small>Example input</small><p>${mk(null)}</p>
+            <small>Illustrative output</small><p>${mk(S.level)}</p>
           </div>
         </div>
       </div>
+      <details class="note"><summary>Choose categories</summary>
+        ${Object.entries(S.eng?.types||{}).filter(([,level])=>level<=S.level+1).sort().map(([type])=>
+          `<label style="display:block"><input type="checkbox" data-type="${esc(type)}" ${S.disabledTypes.has(type)?'':'checked'}>
+           ${esc(type.replaceAll('_',' '))}</label>`).join('')}
+      </details>
       <div class="acts"><button class="btn" data-go="files">Back</button><button class="btn p" data-go="review">Continue</button></div>`;
   },
   review(){
@@ -288,6 +293,22 @@ const V={
         <div><dt>Level</dt><dd>${LEVELS[S.level][0]}</dd></div>
         <div><dt>Scope</dt><dd>${LEVELS[S.level][1]}</dd></div>
       </dl>
+      ${S.files.some(f=>['txt','log'].includes(f.ext))?`<label class="note">
+        <input type="checkbox" data-preview ${S.preview?'checked':''}>
+        Show optional text excerpts across levels. Excerpts can contain sensitive values.</label>`:''}
+      ${S.files.some(f=>['i','d','v'].includes(TYPES[f.ext]))?`<label class="note">
+        <input type="checkbox" data-annotate ${S.annotate?'checked':''}>
+        Label covered regions where possible</label>`:''}
+      ${S.files.every(f=>['t','s'].includes(TYPES[f.ext]))?`<details class="note">
+        <summary>Optional literal correction for this batch</summary>
+        <label>Text to match <input type="password" data-rule-value autocomplete="off"
+          maxlength="512" value="${esc(S.rule?.value||'')}"></label>
+        <label>Category <select data-rule-type>
+          ${['IGNORE',...Object.keys(S.eng?.types||{}).filter(type=>!type.startsWith('[')).sort()].map(type=>
+            `<option value="${esc(type)}" ${S.rule?.type===type?'selected':''}>${type==='IGNORE'?'Ignore exact detected span':esc(type)}</option>`).join('')}
+        </select></label>
+        <p>Matches are case sensitive. The value is kept for this batch only.</p>
+      </details>`:''}
       ${S.msg?`<div class="note er">${esc(S.msg)}</div>`:''}
       <div class="acts"><button class="btn" data-go="level">Back</button><button class="btn p" data-start>Start Redaction</button></div>`;
   },
@@ -302,96 +323,117 @@ const V={
       <p class="lead" id="p-cur">${cur?esc(cur):'Initializing pipeline...'}</p>
       <div class="bar"><i id="p-bar" style="width:${p}%"></i></div>
       <div class="st" id="p-pct">${p}%</div>
-      <div class="list">${J.files.map(f=>`<div class="row" id="p-row-${esc(f.name)}">${icon(ext(f.name))}<div class="n"><div>${esc(f.name)}</div></div><span class="st ${f.status==='done'?'ok':f.status==='failed'?'er':''}">${lab[f.status]||f.status}</span></div>`).join('')}</div>`;
+      <div class="list">${J.files.map(f=>`<div class="row" id="p-row-${esc(f.name)}">${icon(ext(f.name))}<div class="n"><div>${esc(f.name)}</div></div><span class="st ${f.status==='done'?'ok':f.status==='failed'?'er':''}">${lab[f.status]||f.status}</span></div>`).join('')}</div>
+      ${S.msg?`<p class="note er" role="alert">${esc(S.msg)}</p><button class="btn" data-retry>Retry Status</button>`:''}
+      ${S.id?'<button class="btn" data-reset>Cancel and Clear Job</button>':''}`;
   },
   results(){
-    const J=S.job||{files:[]};
-    const d=J.files.filter(f=>f.status==='done'),bad=J.files.filter(f=>f.status==='failed');
-    const curF=J.files[S.sel]||J.files[0]||{};
-    const pv=curF.preview;
-    const fExt=ext(curF.name||'');
-    const fileUrl=S.id?`/api/jobs/${S.id}/file/${S.sel}`:'';
-
-    let previewWidget='';
-    if(S.id&&curF.status==='done'){
-      if(['jpg','jpeg','png','webp','bmp','gif'].includes(fExt)){
-        previewWidget=`
-        <div class="pv-card">
-          <div class="pv-head"><span>Redacted Image · ${esc(curF.name)}</span><a class="btn" style="padding:6px 12px" href="${fileUrl}" target="_blank" download="${esc(curF.name)}">Download</a></div>
-          <div class="pv-body"><img src="${fileUrl}" alt="Redacted preview"/></div>
-        </div>`;
-      }else if(fExt==='pdf'){
-        const origFile=S.files[S.sel]&&S.files[S.sel].file;
-        const beforeUrl=origFile?URL.createObjectURL(origFile):'';
-        previewWidget=`
-        <div class="pv-grid">
-          <div class="pv-card">
-            <div class="pv-head"><span>Before PDF · ${esc(curF.name)}</span></div>
-            <div class="pv-body" style="padding:0">${beforeUrl?`<iframe src="${beforeUrl}#toolbar=0" title="Before PDF"></iframe>`:'<span class="st">Unavailable</span>'}</div>
-          </div>
-          <div class="pv-card">
-            <div class="pv-head"><span>After PDF · ${esc(curF.name)}</span><a class="btn" style="padding:6px 12px" href="${fileUrl}" target="_blank" download="${esc(curF.name)}">Open / Download</a></div>
-            <div class="pv-body" style="padding:0"><iframe src="${fileUrl}#toolbar=0" title="After PDF"></iframe></div>
-          </div>
-        </div>`;
-      }else{
-        previewWidget=`
-        <div class="pv-card">
-          <div class="pv-head"><span>Redacted Output · ${esc(curF.name)}</span><a class="btn" style="padding:6px 12px" href="${fileUrl}" target="_blank" download="${esc(curF.name)}">Download</a></div>
-          <div class="pv-body"><pre>${esc((pv&&pv.after_full)||(pv&&pv.after)||'')}</pre></div>
-        </div>`;
-      }
-    }
-
+    const job=S.job||{files:[]};
+    const file=job.files[S.sel];
+    const ready=file?.status==='done';
+    const base='/api/jobs/'+encodeURIComponent(S.id);
+    const state=f=>f.status==='failed'?'Failed':f.residual>0?'Review required':f.residual===0?'Scanned':'Unchecked';
+    const status=!ready?'':file.residual>0
+      ?file.residual+' residual detections. Review the output before sharing.'
+      :file.residual===0?'Rescan complete. No residual detections found.':'Output verification unavailable.';
     return `
-      <div class="eyebrow">COMPLETE</div>
-      <h1>${d.length} file${d.length===1?'':'s'} redacted.</h1>
-      <p class="lead">${bad.length?`${bad.length} failed to process.`:'Originals remain untouched.'}</p>
-      <div class="list">${J.files.map((f,i)=>`<div class="row pick ${i===S.sel?'on':''}" data-sel="${i}">${icon(ext(f.name))}<div class="n"><div>${esc(f.name)}</div>${f.error?`<small>${esc(f.error)}</small>`:''}</div><span class="st ${f.status==='done'?'ok':f.status==='failed'?'er':''}">${f.status==='done'?'Redacted':f.status==='failed'?'Failed':'Pending'}</span></div>`).join('')}</div>
-      ${pv?`<div class="cmp"><div><small>Before</small>${esc(pv.before)}</div><div><small>After</small>${esc(pv.after)}</div></div>`:''}
-      ${previewWidget}
-      <div class="note">Re-extraction check: ${J.files.every(f=>f.verified)?'Passed.':'Not reported.'} ${S.saved?`Saved to <b>${esc(S.saved)}</b>.`:''}</div>
-      ${S.msg?`<div class="note er">${esc(S.msg)}</div>`:''}
-      <div class="acts"><button class="btn" data-reset>Start Over</button><span style="display:flex;gap:12px">${S.saved?'<button class="btn" data-open>Open Folder</button>':''}<button class="btn p" data-save ${!d.length?'disabled':''}>${S.saved?'Save Again':'Save to Desktop'}</button></span></div>`;
+      <h1>Processing results</h1>
+      <div class="list">${job.files.map((f,i)=>`
+        <button type="button" class="row pick ${i===S.sel?'on':''}" data-sel="${i}">
+          ${icon(ext(f.name))}<span class="n">${esc(f.name)}
+          ${f.error?`<small>${esc(f.error)}</small>`:''}</span><span class="st">${state(f)}</span>
+        </button>`).join('')}</div>
+      ${ready?`<p role="status" class="note ${file.residual>0?'er':''}">${status}
+        ${file.signature==='signed'?'Signed report.':'Unsigned report.'}</p>
+        ${ext(file.name)==='png'?`<div class="pv-body"><img src="${base}/file/${file.id}" alt="Output preview"></div>`:''}`:''}
+      ${ready&&file.preview?.levels?`<div class="pv-card">
+        <div class="pv-head"><label>Text excerpt
+          <select data-preview-level>${LEVELS.map(([label],i)=>
+            `<option value="${i}" ${i===S.previewLevel?'selected':''}>${esc(label)}</option>`).join('')}</select>
+        </label></div>
+        <div class="pv-body"><pre>${esc(file.preview.levels[S.previewLevel])}</pre></div>
+      </div>`:''}
+      ${S.msg?`<p class="note er" role="alert">${esc(S.msg)}</p>`:''}
+      <div class="acts"><button class="btn" data-reset>Clear Job and Start Over</button>
+        ${ready?`<a class="btn" href="${base}/file/${file.id}" download>Download Output</a>
+        <a class="btn" href="${base}/report/${file.id}" download>Download Report</a>`:''}
+      </div>`;
   }
+
 };
 
 function render(){stepper();$('#main').innerHTML=`<div class="screen">${V[S.step]()}</div>`}
 function go(s){S.step=s;S.msg='';render();scrollTo(0,0)}
 
-function updateProgress(j){
-  const p=Math.round((j.progress||0)*100);
-  const b=$('#p-bar'),pct=$('#p-pct'),cur=$('#p-cur');
-  if(b)b.style.width=p+'%';
-  if(pct)pct.textContent=p+'%';
-  const running=(j.files.find(f=>f.status==='running')||{}).name;
-  if(cur)cur.textContent=running?`Redacting ${running}...`:'Finalising...';
-  const lab={waiting:'Waiting',running:'Detecting & Redacting',done:'Done',failed:'Failed'};
-  j.files.forEach(f=>{
-    const row=document.getElementById('p-row-'+f.name);
-    if(row){const st=row.querySelector('.st');if(st){st.className='st '+(f.status==='done'?'ok':f.status==='failed'?'er':'');st.textContent=lab[f.status]||f.status}}
-  });
+async function pollJob(id){
+  try{
+    const job=await API.job(id);
+    if(S.id!==id)return;
+    S.job=job;
+    if(job.status==='running'){
+      render();
+      poll=setTimeout(()=>pollJob(id),500);
+    }else{
+      S.sel=Math.max(0,job.files.findIndex(f=>f.status==='done'));
+      go('results');
+    }
+  }catch{
+    if(S.id!==id)return;
+    S.msg='Could not read job status. Retry or clear the job.';
+    render();
+  }
 }
 
 async function start(){
-  if(!S.eng){S.msg='Engine offline. Start server.py or Docker container.';return render()}
-  if(poll){clearInterval(poll);poll=null}
-  S.step='processing';S.job={progress:0,files:S.files.map(f=>({name:f.file.name,status:'waiting'}))};render();
+  if(!S.eng?.models.ner || (!S.eng.models.ocr && S.files.some(f=>['i','d','v'].includes(TYPES[f.ext])))){
+    S.msg='Required models are unavailable. Run model setup and reload.';
+    return render();
+  }
+  const value=$('[data-rule-value]')?.value;
+  const type=$('[data-rule-type]')?.value;
+  S.rule=value?.trim()?{value,type}:null;
+  S.step='processing';
+  S.job={progress:0,files:[]};
+  render();
   try{
-    const {id}=await API.start(S.files,{level:S.level+1});
+    const enabled_types=Object.keys(S.eng.types).filter(type=>!S.disabledTypes.has(type));
+    const {id}=await API.start(S.files,{level:S.level+1,enabled_types,preview:S.preview,annotate:S.annotate,rules:S.rule?[S.rule]:[]});
+    S.previewLevel=S.level;
+    S.files=[];
+    S.rule=null;
     S.id=id;
-    poll=setInterval(async()=>{
-      try{
-        const j=await API.job(id);S.job=j;
-        if(j.status==='running'){updateProgress(j);return}
-        clearInterval(poll);poll=null;go('results');
-      }catch(e){clearInterval(poll);poll=null;S.step='review';S.msg='Lost contact with engine.';render()}
-    },500);
-  }catch(e){S.step='review';S.msg='Could not start job.';render()}
+    await pollJob(id);
+  }catch{
+    S.step='review';
+    S.msg='Could not start job. Check batch size and server status.';
+    render();
+  }
 }
 
+async function clearJob(){
+  clearTimeout(poll);
+  try{
+    if(S.id)await API.discard(S.id);
+  }catch{
+    S.msg='Could not clear the server job. Try again.';
+    return render();
+  }
+  Object.assign(S,{files:[],job:null,id:null,sel:0,disabledTypes:new Set(),preview:false,annotate:false,rule:null});
+  go('files');
+}
+
+document.addEventListener('change',e=>{
+  const el=e.target;
+  if(el.dataset.type){
+    if(el.checked)S.disabledTypes.delete(el.dataset.type);
+    else S.disabledTypes.add(el.dataset.type);
+  }else if('preview' in el.dataset)S.preview=el.checked;
+  else if('annotate' in el.dataset)S.annotate=el.checked;
+  else if('previewLevel' in el.dataset){S.previewLevel=Number(el.value);render()}
+});
+
 document.addEventListener('click',async e=>{
-  const t=e.target.closest('[data-go],[data-pick],[data-rm],[data-lv],[data-start],[data-sel],[data-save],[data-open],[data-reset]');
+  const t=e.target.closest('[data-go],[data-pick],[data-rm],[data-lv],[data-start],[data-sel],[data-retry],[data-reset]');
   if(!t)return;const d=t.dataset;
   if(d.go)go(d.go);
   else if('pick' in d)picker.click();
@@ -399,9 +441,8 @@ document.addEventListener('click',async e=>{
   else if(d.lv){S.level=+d.lv;render()}
   else if('start' in d)start();
   else if(d.sel){S.sel=+d.sel;render()}
-  else if('save' in d){try{const r=await API.save(S.id);S.saved=r.folder+(r.saved_files&&r.saved_files.length?' ('+r.saved_files.join(', ')+')':'');S.msg=''}catch(x){S.msg='Could not save to Desktop.'}render()}
-  else if('open' in d){try{await API.open(S.id)}catch(x){}}
-  else if('reset' in d){S.files=[];S.job=null;S.id=null;S.saved='';S.sel=0;go('files')}
+  else if('retry' in d && S.id){S.msg='';pollJob(S.id)}
+  else if('reset' in d)clearJob();
 });
 
 render();
@@ -409,7 +450,10 @@ API.health().then(h=>{
   S.eng=h;
   const el=$('#eng-status');
   el.classList.remove('off');
-  el.querySelector('span').textContent='Local · Ready';
+  el.querySelector('span').textContent=h.ready?'Local · Ready':'Models unavailable';
+  if(!h.ready)el.classList.add('off');
+  picker.accept=h.formats.map(e=>'.'+e).join(',');
+  render();
 }).catch(()=>{
   S.eng=null;
   const el=$('#eng-status');

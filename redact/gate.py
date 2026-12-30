@@ -53,6 +53,7 @@ class Format(str, Enum):
     IMAGE = "image"
     PDF = "pdf"
     XLSX = "xlsx"
+    VIDEO = "video"
 
 
 class Kind(str, Enum):
@@ -87,9 +88,9 @@ class InputTooLarge(GateError):
 
 
 DEFAULT_ALLOWED_EXT = frozenset(
-    {"txt", "log", "csv", "json", "xlsx", "png", "jpg", "jpeg", "heic", "pdf"}
+    {"txt", "log", "csv", "tsv", "json", "xlsx", "png", "jpg", "jpeg", "heic", "pdf", "mp4"}
 )
-_TEXT_EXT = frozenset({"txt", "log", "csv", "json"})
+_TEXT_EXT = frozenset({"txt", "log", "csv", "tsv", "json"})
 _IMAGE_EXT = frozenset({"png", "jpg", "jpeg", "heic"})
 
 # Extensions that are a valid way to name each detected format.
@@ -98,7 +99,8 @@ _FORMAT_EXT: dict[Format, frozenset[str]] = {
     Format.XLSX: frozenset({"xlsx"}),
     Format.IMAGE: _IMAGE_EXT,
     Format.TEXT: frozenset({"txt", "log"}),
-    Format.CSV: frozenset({"csv"}),
+    Format.CSV: frozenset({"csv", "tsv"}),
+    Format.VIDEO: frozenset({"mp4"}),
     Format.JSON: frozenset({"json"}),
 }
 
@@ -117,8 +119,6 @@ class GateConfig:
     hidden_text_ratio: float = 0.50     # share of invisible text that marks a fake OCR layer
     outlined_text_paths: int = 200      # vector paths on a textless page => maybe outlined text
     ocr_dpi: int = 300
-    # Pictures embedded in XLSX
-    min_embedded_px: int = 40           # skip icons smaller than this on both sides
     # Safety limits
     max_uncompressed_bytes: int = 300 * 1024 * 1024
     max_units: int = 200                # pages / frames / sheets
@@ -244,6 +244,12 @@ def route(data: bytes, filename: str | None = None, config: GateConfig | None = 
         )
 
     head = data[:1024]
+    if ext == "mp4":
+        if len(head) < 16 or head[4:8] != b"ftyp" or head[8:12] not in {
+            b"isom", b"iso2", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1",
+        }:
+            raise UnsupportedFormat("Expected an MP4 container.")
+        return RoutePlan(Format.VIDEO, [Route(0, "video", Kind.IMAGE, Engine.OCR, "MP4")])
     if head.startswith(b"%PDF-") or (b"%PDF-" in head and ext not in _TEXT_EXT):
         _require(ext, Format.PDF, cfg)
         return _route_pdf(data, cfg)
@@ -318,12 +324,12 @@ def _route_text(data: bytes, ext: str, cfg: GateConfig) -> RoutePlan:
     text, enc, warnings = _decode_text(data)
 
     if ext == "json":
-        if _valid_json(text):
-            fmt = Format.JSON
-        else:
-            fmt = Format.TEXT
-            warnings.append("File is named .json but is not valid JSON; treated as plain text.")
-    elif ext == "csv":
+        try:
+            json.loads(text)
+        except (ValueError, RecursionError):
+            raise UnsupportedFormat("Invalid JSON document.") from None
+        fmt = Format.JSON
+    elif ext in {"csv", "tsv"}:
         fmt = Format.CSV
     elif ext in ("txt", "log"):
         fmt = Format.TEXT
@@ -428,6 +434,8 @@ def _route_image(data: bytes, ext: str, cfg: GateConfig, heic: bool) -> RoutePla
     allowed_for_fmt = _PIL_FORMAT_EXT.get(info["format"])
     if not allowed_for_fmt:
         raise UnsupportedFormat(f"Image format {info['format']} is not allowed (PNG, JPEG, HEIC only).")
+    if ext and ext not in allowed_for_fmt:
+        raise UnsupportedFormat("Image content does not match extension.")
     if not (allowed_for_fmt & cfg.allowed_ext):
         raise UnsupportedFormat(f"{info['format']} input is not allowed by configuration.")
 
@@ -626,7 +634,6 @@ def _embedded_image_routes(zf: zipfile.ZipFile, names: set[str], prefix: str,
                            start_unit: int, cfg: GateConfig) -> tuple[list[Route], list[str]]:
     routes: list[Route] = []
     warnings: list[str] = []
-    skipped = 0
     unit = start_unit
     for name in sorted(n for n in names if n.startswith(prefix)):
         suffix = PurePosixPath(name).suffix.lower()
@@ -646,14 +653,9 @@ def _embedded_image_routes(zf: zipfile.ZipFile, names: set[str], prefix: str,
                                 "unreadable picture", (), {"rasterizable": False}))
             unit += 1
             continue
-        if info["width"] < cfg.min_embedded_px and info["height"] < cfg.min_embedded_px:
-            skipped += 1
-            continue
         routes.append(Route(unit, f"media:{name}", Kind.IMAGE, Engine.OCR, "embedded picture",
                             (), {"width": info["width"], "height": info["height"]}))
         unit += 1
-    if skipped:
-        warnings.append(f"{skipped} tiny embedded picture(s) skipped (icons/bullets).")
     return routes, warnings
 
 

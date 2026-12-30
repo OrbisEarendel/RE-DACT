@@ -44,7 +44,7 @@ def get_gliner_model(model_name: str = "urchade/gliner_multi_pii-v1"):
         from gliner import GLiNER
 
         # Offline friendly: huggingface_hub uses cached files
-        _MODEL = GLiNER.from_pretrained(model_name)
+        _MODEL = GLiNER.from_pretrained(model_name, local_files_only=True)
     return _MODEL
 
 

@@ -1,3 +1,4 @@
+from . import runtime
 from .detect import detect, detect_gliner, merge
 from .detect.visual import detect_faces, detect_qrcodes, detect_visual_pii
 from .entity import Entity, NormalizedDoc, Word

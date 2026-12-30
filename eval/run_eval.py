@@ -1,342 +1,232 @@
-"""RE-DACT evaluation harness.
-
-Entity-level Precision, Recall, F1 on:
-  (a) a public PII dataset (placeholder - to be populated with actual test data)
-  (b) a small hand-made dummy Indian-document set
-
-Also runs Presidio baseline on the same data and records both numbers side by side.
-
-AGENTS.md section 10:
-  * Eval harness (eval/run_eval.py): entity-level Precision, Recall, F1 on
-    (a) a public PII dataset and (b) our small hand-made dummy Indian-document set.
-  * Run Presidio on the same data and record both numbers side by side.
-"""
-
+"""Offline entity benchmark. Only aggregate metrics are printed."""
 from __future__ import annotations
 
+import argparse
+from collections import Counter
 import json
-import os
+from itertools import islice
+from pathlib import Path
 import re
 import sys
-from typing import Any, Dict, List, Tuple
+from time import perf_counter
 
-# Add the project root to the path
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
-from redact.detect import detect
-from redact.verify.report import build_report, input_hash, output_hash
+from redact.detect import detect, find_regex
+from redact.entity import Entity
+from redact.policy import ALL_PII_TYPES, canonical, select
 
-
-# ---------------------------------------------------------------------------
-# Dummy Indian-document test set
-# Synthetic data only per AGENTS.md rule 5 (no real PII)
-# ---------------------------------------------------------------------------
-
-DUMMY_TEST_CASES: List[Tuple[str, list[str]]] = [
-    # (text, expected_entity_types)
-    (
-        "Name: Rahul Sharma | Aadhaar: 2345 6789 0123 | Phone: 9876543210 | Email: rahul@example.com",
-        ["AADHAAR", "PHONE", "EMAIL"],
-    ),
-    (
-        "PAN: ABCDE1234F | DOB: 14/08/1992 | Age: 34",
-        ["PAN", "DATE", "AGE"],
-    ),
-    (
-        "Works at Infosys in Bengaluru | UPI ID: rahul@oksbi",
-        ["ORGANIZATION", "CITY", "UPI_ID"],
-    ),
-    (
-        "Patient admitted with diagnosis Hypertension | BP 140/90",
-        ["HEALTH_INFO"],
-    ),
-    (
-        "Bank Account: 50100123456789 | IFSC: SBIN0001234",
-        ["BANK_ACCOUNT", "IFSC"],
-    ),
+# Hand-labeled synthetic documents. Tags are removed while recording offsets.
+EXAMPLES = [
+    "Name: <PERSON>Rahul Sharma</> | Aadhaar: <AADHAAR>2345 6789 0123</> | Phone: <PHONE>9876543210</> | Email: <EMAIL>rahul@example.com</>",
+    "PAN: <PAN>ABCDE1234F</> | DOB: <DATE_OF_BIRTH>14/08/1992</> | Age: <AGE>34</>",
+    "Works at <ORGANIZATION>Infosys</> in <CITY>Bengaluru</> | UPI ID: <UPI_ID>rahul@oksbi</>",
+    "Patient admitted with diagnosis <HEALTH_INFO>Hypertension</> | BP 140/90",
+    "Bank Account: <BANK_ACCOUNT>50100123456789</> | IFSC: <IFSC>SBIN0001234</>",
+    "Contact <EMAIL>sample@example.invalid</> or <EMAIL>backup@example.invalid</>.",
+    "Version 10.20.30.40. Submit the draft by Friday.",
+    "A colleague is waiting for my cousin.",
 ]
 
-
-# ---------------------------------------------------------------------------
-# Ground-truth generation via simple heuristics (for dummy set only)
-# ---------------------------------------------------------------------------
-
-def _find_regex(text: str, pattern: str) -> re.Match | None:
-    """Search text with a regex pattern, returning match or None."""
-    return re.search(pattern, text)
-
-
-def fake_ground_truth(text: str) -> List[dict]:
-    """Map expected entity types from test case to ground-truth Entity dicts.
-
-    Uses heuristic regex patterns to produce synthetic ground truth
-    for the dummy Indian-document set.
-    """
-    from redact.entity import Entity
-
-    ents: List[dict] = []
-    lowered = text.lower()
-
-    # AADHAAR: 12 digits, first digit 2-9, Verhoeff check
-    m = _find_regex(lowered, r"(?<![0-9])[2-9][0-9]{3}[ \t\-]?[0-9]{4}[ \t\-]?[0-9]{4}(?![0-9])")
-    if m:
-        from redact.detect.regex_rules import verhoeff_valid, _digits_only
-        digits = _digits_only(m.group())
-        if verhoeff_valid(digits):
-            ents.append(
-                {"type": "AADHAAR", "start": m.start(), "end": m.end(), "score": 1.0}
-            )
-
-    # PAN: 5 letters, 4 digits, 1 letter
-    m = _find_regex(lowered, r"[a-z]{5}[0-9]{4}[a-z]")
-    if m:
-        ents.append({"type": "PAN", "start": m.start(), "end": m.end(), "score": 1.0})
-
-    # PHONE: [6-9]\d{4}\s?\d{5}
-    m = _find_regex(lowered, r"[6-9][0-9]{4}[ \t\-]?[0-9]{5}")
-    if m:
-        ents.append({"type": "PHONE", "start": m.start(), "end": m.end(), "score": 1.0})
-
-    # EMAIL
-    m = _find_regex(
-        lowered,
-        r"[a-z0-9][a-z0-9._%+\-]*@[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?\.[a-z]{2,}",
-    )
-    if m:
-        ents.append({"type": "EMAIL", "start": m.start(), "end": m.end(), "score": 1.0})
-
-    # DATE: dd/mm/yyyy style
-    m = _find_regex(lowered, r"\d{2}[/\-\s]\d{2}[/\-\s]\d{4}")
-    if m:
-        ents.append({"type": "DATE", "start": m.start(), "end": m.end(), "score": 1.0})
-
-    # AGE: simple number
-    m = _find_regex(lowered, r"\b\d{1,3}\b")
-    if m and m.group().isdigit():
-        ents.append({"type": "AGE", "start": m.start(), "end": m.end(), "score": 1.0})
-
-    # ORGANIZATION: known Indian companies
-    m = _find_regex(lowered, r"(?:infosys|tcs|wipro|hcl)")
-    if m:
-        ents.append({"type": "ORGANIZATION", "start": m.start(), "end": m.end(), "score": 1.0})
-
-    # CITY: known Indian cities
-    m = _find_regex(lowered, r"bengaluru|mumbai|delhi|chennai")
-    if m:
-        ents.append({"type": "CITY", "start": m.start(), "end": m.end(), "score": 1.0})
-
-    # UPI ID: handle@bank
-    m = _find_regex(lowered, r"[a-z]\@(?:oksbi|icici|sbi|axis|ybl|paytm)")
-    if m:
-        ents.append({"type": "UPI_ID", "start": m.start(), "end": m.end(), "score": 1.0})
-
-    # HEALTH INFO
-    m = _find_regex(lowered, r"(?:hypertension|diabetes|cancer|flu)")
-    if m:
-        ents.append({"type": "HEALTH_INFO", "start": m.start(), "end": m.end(), "score": 1.0})
-
-    # BANK ACCOUNT: long number
-    m = _find_regex(lowered, r"\d{10,18}")
-    if m:
-        ents.append({"type": "BANK_ACCOUNT", "start": m.start(), "end": m.end(), "score": 1.0})
-
-    # IFSC: [A-Z]{4}0[A-Z0-9]{6}
-    m = _find_regex(lowered, r"[a-z]{4}0[a-z0-9]{6}")
-    if m:
-        ents.append({"type": "IFSC", "start": m.start(), "end": m.end(), "score": 1.0})
-
-    return ents
+# Explicit type translations for the English Presidio baseline.
+ALIASES = {
+    "EMAIL_ADDRESS": "EMAIL", "PHONE_NUMBER": "PHONE", "DATE_TIME": "DATE",
+    "CREDIT_CARD": "CARD_NUMBER", "IN_AADHAAR": "AADHAAR", "IN_PAN": "PAN",
+    "IN_PASSPORT": "PASSPORT", "IN_VOTER": "VOTER_ID",
+    "IN_VEHICLE_REGISTRATION": "VEHICLE_REG",
+}
 
 
-# ---------------------------------------------------------------------------
-# Metrics computation
-# ---------------------------------------------------------------------------
+def _label(kind):
+    kind = canonical(kind)
+    return ALIASES.get(kind, kind)
 
-def compute_metrics(
-    predicted: List[dict], ground_truth: List[dict]
-) -> Dict[str, float]:
-    """Compute entity-level Precision, Recall, F1.
 
-    Args:
-        predicted: List of Entity dicts from our detector.
-        ground_truth: List of Entity dicts from gold annotations.
+def _example(marked):
+    spans = []
+    removed = 0
 
-    Returns:
-        Dict with precision, recall, f1 (all float 0-1).
-    """
-    if not ground_truth:
-        return {"precision": 1.0, "recall": 1.0, "f1": 1.0, "support": 0}
+    def record(match):
+        nonlocal removed
+        start = match.start() - removed
+        spans.append(Entity(match[1], start, start + len(match[2])))
+        removed += len(match[0]) - len(match[2])
+        return match[2]
 
-    tp = 0  # true positives
-    fp = 0  # false positives
-    fn = 0  # false negatives
+    text = re.sub(r"<([A-Z_]+)>(.+?)</>", record, marked)
+    return text, spans
 
-    # Track which ground truth entities have been matched
-    matched_gt = [False] * len(ground_truth)
 
-    for p in predicted:
-        p_type = p["type"]
-        p_start = p["start"]
-        p_end = p["end"]
-        matched = False
-        for i, g in enumerate(ground_truth):
-            if not matched_gt[i] and g["type"] == p_type:
-                # Check overlap: predicted spans at least one ground truth char
-                if p_start < g["end"] and p_end > g["start"]:
-                    tp += 1
-                    matched_gt[i] = True
-                    matched = True
+def _external(path):
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(rows, list):
+        raise ValueError("Expected an array of annotated documents")
+    for row in rows:
+        text = row["text"]
+        if not isinstance(text, str) or not isinstance(row["entities"], list):
+            raise ValueError("Invalid evaluation case")
+        entities = []
+        for item in row["entities"]:
+            start, end = item["start"], item["end"]
+            kind = _label(item["type"])
+            if (kind not in ALL_PII_TYPES or type(start) is not int or type(end) is not int
+                    or not 0 <= start < end <= len(text)):
+                raise ValueError("Invalid ground truth annotation")
+            entities.append(Entity(kind, start, end))
+        yield text, entities
+
+
+def _public_pdfs(split):
+    """Local PDF labels are repeated strings, without types or coordinates."""
+    import pymupdf
+    from redact.extract.pdf import to_normalized
+
+    folder = next((ROOT / "Data").glob("*/pdf-deid-dataset-main"), None)
+    if folder is None:
+        raise ValueError("Place the optional PDF benchmark dataset under the ignored Data directory")
+    labels = folder / "Mapping" / "all_phi" / f"pdf_deid_gts_{split}.json"
+    files = {p.name: p for p in (folder / "PDF_Original").glob("*/*.pdf")}
+    for name, gold in json.loads(labels.read_text(encoding="utf-8")).items():
+        with pymupdf.open(files[name]) as pdf:
+            pages = [page.get_text() for page in pdf]
+        text = "\n".join(pages) if all(p.strip() for p in pages) else to_normalized(files[name]).text
+        yield text, gold
+
+
+def _metrics(tp, predicted, support):
+    precision = tp / predicted if predicted else 1.0
+    recall = tp / support if support else 1.0
+    f1 = 2 * tp / (predicted + support) if predicted + support else 1.0
+    return dict(precision=round(precision, 4), recall=round(recall, 4), f1=round(f1, 4),
+                support=support, predicted=predicted, matched=tp)
+
+
+def _span(entity):
+    if isinstance(entity, dict):
+        return _label(entity["type"]), entity["start"], entity["end"]
+    return _label(entity.type), entity.start, entity.end
+
+
+def compute_metrics(predicted, ground_truth, *, relaxed=False):
+    """Match each annotated occurrence at most once. Strict requires the complete span."""
+    preds = [_span(item) for item in predicted]
+    gold = [_span(item) for item in ground_truth]
+    if relaxed:
+        remaining = sorted(gold, key=lambda item: item[2])
+        for kind, start, end in sorted(preds, key=lambda item: item[2]):
+            for i, (label, left, right) in enumerate(remaining):
+                if label == kind and start < right and end > left:
+                    remaining.pop(i)
                     break
-        if not matched:
-            fp += 1
-
-    # Count unmatched ground truth as false negatives
-    fn = sum(1 for m in matched_gt if not m)
-
-    precision = tp / (tp + fp) if (tp + fp) > 0 else 1.0
-    recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
-    f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
-
-    return {
-        "precision": round(precision, 4),
-        "recall": round(recall, 4),
-        "f1": round(f1, 4),
-        "support": len(ground_truth),
-    }
+        tp = len(gold) - len(remaining)
+    else:
+        tp = sum((Counter(preds) & Counter(gold)).values())
+    return _metrics(tp, len(preds), len(gold))
 
 
-# ---------------------------------------------------------------------------
-# Dummy evaluation
-# ---------------------------------------------------------------------------
+def _presidio():
+    from eval.presidio_baseline import create_predictor
 
-def run_dummy_eval() -> Dict[str, any]:
-    """Run evaluation on the hand-made dummy Indian-document set.
+    baseline = create_predictor()
 
-    Compares our detect() output against hand-crafted ground truth.
+    def predict(text):
+        return [Entity(_label(r["type"]), r["start"], r["end"]) for r in baseline(text)]
 
-    Returns:
-        Dict with per-case metrics and overall averages.
-    """
-    results: List[Dict[str, any]] = []
-    total_precision = 0.0
-    total_recall = 0.0
-    total_f1 = 0.0
-
-    for text, expected_types in DUMMY_TEST_CASES:
-        # Ground truth (heuristic)
-        gt_entities = fake_ground_truth(text)
-
-        # Our detector
-        predicted_entities = detect(text, threshold=0.4)
-
-        # Convert to dict format for metrics
-        predicted_dicts = [
-            {"type": e.type, "start": e.start, "end": e.end, "score": e.score}
-            for e in predicted_entities
-        ]
-
-        # Compute metrics
-        metrics = compute_metrics(predicted_dicts, gt_entities)
-
-        results.append(
-            {
-                "text": text,
-                "expected_types": expected_types,
-                "ground_truth_count": len(gt_entities),
-                "predicted_count": len(predicted_entities),
-                "precision": metrics["precision"],
-                "recall": metrics["recall"],
-                "f1": metrics["f1"],
-            }
-        )
-
-        total_precision += metrics["precision"]
-        total_recall += metrics["recall"]
-        total_f1 += metrics["f1"]
-
-    n = len(DUMMY_TEST_CASES)
-    return {
-        "dataset": "dummy_indian_documents",
-        "cases": results,
-        "average": {
-            "precision": round(total_precision / n, 4),
-            "recall": round(total_recall / n, 4),
-            "f1": round(total_f1 / n, 4),
-        },
-        "support": n,
-    }
+    return predict
 
 
-# ---------------------------------------------------------------------------
-# Placeholder for public PII dataset evaluation
-# ---------------------------------------------------------------------------
-
-def run_placeholder_eval() -> Dict[str, any]:
-    """Placeholder for public PII dataset evaluation.
-
-    In a real deployment, this would load a public dataset (e.g., i2b2, PIIBench)
-    and compute Precision/Recall/F1 by comparing our detector output against
-    gold annotations, then run Presidio on the same data for baseline comparison.
-
-    Returns:
-        Dict with structure suitable for reporting.
-    """
-    return {
-        "dataset": "public_pii_dataset",
-        "note": "Placeholder - public dataset to be provided at finale",
-        "our_metrics": None,
-        "presidio_baseline": None,
-        "comparison": "pending",
-
-    }
+def _coverage(text, predictions, gold, counts):
+    """Character coverage proxy for the policy only. No assumptions about final output."""
+    expected = bytearray(len(text))
+    for span in gold:
+        expected[span.start:span.end] = b"\x01" * (span.end - span.start)
+    for level in range(1, 5):
+        marked = bytearray(len(text))
+        for span in select(predictions, level):
+            marked[span.start:span.end] = b"\x01" * (span.end - span.start)
+        detected = sum(marked[i] for i, sensitive in enumerate(expected) if sensitive)
+        counts[f"L{level}"].update(gold_chars=sum(expected), covered_gold_chars=detected,
+                                   other_chars=len(text) - sum(expected),
+                                   covered_other_chars=sum(marked) - detected)
 
 
-def run_eval() -> Dict[str, any]:
-    """Run complete evaluation: dummy set + placeholder for public dataset.
+def _values(values):
+    return Counter(" ".join(v.casefold().split()) for v in values)
 
-    Returns:
-        Combined evaluation results.
-    """
-    dummy_results = run_dummy_eval()
-    placeholder_results = run_placeholder_eval()
 
-    # If we have dummy metrics, embed them in the placeholder for side-by-side
-    if dummy_results["average"]:
-        placeholder_results["our_metrics"] = dummy_results["average"]
-        try:
-            from eval.presidio_baseline import run_presidio_eval, PRESIDIO_AVAILABLE as _pa
-            _pb = run_presidio_eval()
-        except Exception:
-            _pb = None
-            _pa = False
-        placeholder_results["presidio_baseline"] = _pb
-        _presidio_available = _pa
+def _evaluate(cases, predict, pdf):
+    totals = {}
+    by_type = {}
+    levels = {f"L{n}": Counter() for n in range(1, 5)}
+    start = perf_counter()
+    for text, gold in cases:
+        predictions = predict(text)
+        if pdf:
+            actual = _values(text[p.start:p.end] for p in predictions)
+            matches = (actual & _values(gold)).total()
+            totals.setdefault("value_matches", Counter()).update(
+                matched=matches, predicted=len(predictions), support=len(gold))
+        else:
+            for key in ("strict", "relaxed"):
+                metrics = compute_metrics(predictions, gold, relaxed=(key == "relaxed"))
+                totals.setdefault(key, Counter()).update(metrics)
+            actual = Counter(map(_span, predictions))
+            expected = Counter(map(_span, gold))
+            for field, counter in (("matched", actual & expected),
+                                   ("predicted", actual), ("support", expected)):
+                for (label, _, _), count in counter.items():
+                    by_type.setdefault(label, Counter())[field] += count
+            _coverage(text, predictions, gold, levels)
+    elapsed = perf_counter() - start
+    result = {key: _metrics(m["matched"], m["predicted"], m["support"]) for key, m in totals.items()}
+    result["detection_and_scoring_seconds"] = round(elapsed, 4)
+    if not pdf:
+        result["strict_by_type"] = {
+            label: _metrics(m["matched"], m["predicted"], m["support"])
+            for label, m in sorted(by_type.items())
+        }
+        result["policy_coverage"] = levels
+    return result
 
-    return {
-        "dummy_evaluation": dummy_results,
-        "public_dataset": placeholder_results,
-        "summary": {
-            "our_f1": dummy_results["average"]["f1"],
-            "baseline_f1": (_pb["f1"] if _pb else None),
-            "presidio_available": _presidio_available,
-            "status": "running",
-        },
-    }
+
+def run_eval(dataset="dummy", *, detector="full", limit=None, presidio=False):
+    if detector not in ("rules", "full", "both") or (limit is not None and limit < 1):
+        raise ValueError("Invalid evaluation settings")
+    pdf = dataset in ("pdf-easy", "pdf-medium", "pdf-hard")
+    if pdf:
+        source = _public_pdfs(dataset.split("-")[1])
+    elif dataset == "dummy":
+        source = map(_example, EXAMPLES)
+    else:
+        source = _external(Path(dataset))
+    start = perf_counter()
+    cases = list(islice(source, limit))
+    load_seconds = perf_counter() - start
+    if not cases:
+        raise ValueError("No cases available")
+    result = {"dataset": dataset if pdf or dataset == "dummy" else "external", "documents": len(cases)}
+    result["read_and_extract_seconds"] = round(load_seconds, 4)
+    if detector in ("rules", "both"):
+        result["rules"] = _evaluate(cases, find_regex, pdf)
+    if detector in ("full", "both"):
+        result["full"] = _evaluate(cases, detect, pdf)
+    if presidio:
+        result["presidio"] = _evaluate(cases, _presidio(), pdf)
+    return result
 
 
 if __name__ == "__main__":
-    evaluation = run_eval()
-    print("\n" + "=" * 60)
-    print("  RE-DACT EVALUATION REPORT")
-    print("=" * 60)
-    print(f"Dataset:       {evaluation['dummy_evaluation']['dataset']}")
-    print(f"Sample Count:  {evaluation['dummy_evaluation']['support']}")
-    avg = evaluation['dummy_evaluation']['average']
-    print(f"Precision:     {avg['precision'] * 100:.1f}%")
-    print(f"Recall:        {avg['recall'] * 100:.1f}%")
-    print(f"F1 Score:      {avg['f1'] * 100:.1f}%")
-    print("=" * 60)
-    print(json.dumps(evaluation, indent=2))
-
-
-
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dataset", default="dummy", help="dummy, pdf-easy, pdf-medium, pdf-hard, or a local JSON file")
+    parser.add_argument("--detector", choices=("rules", "full", "both"), default="full")
+    parser.add_argument("--limit", type=int)
+    parser.add_argument("--presidio", action="store_true", help="Also run locally installed Presidio + en_core_web_lg")
+    args = parser.parse_args()
+    from redact.runtime import restrict_network
+    restrict_network()
+    try:
+        report = run_eval(**vars(args))
+    except Exception as exc:
+        sys.exit(f"Evaluation failed ({type(exc).__name__}). Check the dataset and local model dependencies.")
+    print(json.dumps(report, indent=2))

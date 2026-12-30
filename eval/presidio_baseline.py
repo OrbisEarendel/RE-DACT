@@ -1,36 +1,42 @@
-"""Presidio baseline eval."""
+"""Optional offline Presidio baseline with a preinstalled English spaCy model."""
 from __future__ import annotations
-import os, sys
-from typing import Any, Dict, List
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-PRESIDIO_AVAILABLE = False
-try:
-    from presidio_analyzer import AnalyzerEngine  # type: ignore
-    PRESIDIO_AVAILABLE = True
-except Exception:
-    AnalyzerEngine = None  # type: ignore
+from importlib.util import find_spec
+import os
+
+PRESIDIO_AVAILABLE = (
+    find_spec("presidio_analyzer") is not None and find_spec("en_core_web_lg") is not None
+)
 
 
-def run_presidio(text: str) -> List[Dict[str, Any]]:
+def create_predictor():
     if not PRESIDIO_AVAILABLE:
-        return []
-    analyzer = AnalyzerEngine()
-    results = analyzer.analyze(text=text, language="en")
-    return [{"type": r.entity_type, "start": r.start, "end": r.end, "score": float(r.score)} for r in results]
+        raise RuntimeError("Install Presidio Analyzer and en_core_web_lg in the evaluation environment")
+    os.environ.setdefault("TLDEXTRACT_PUBLIC_SUFFIX_LIST_URLS", "")
+
+    from presidio_analyzer import AnalyzerEngine
+    from presidio_analyzer.nlp_engine import SpacyNlpEngine
+
+    engine = SpacyNlpEngine(models=[{"lang_code": "en", "model_name": "en_core_web_lg"}])
+    analyzer = AnalyzerEngine(nlp_engine=engine, supported_languages=["en"])
+
+    def predict(text):
+        return [
+            {"type": result.entity_type, "start": result.start, "end": result.end,
+             "score": float(result.score)}
+            for result in analyzer.analyze(text=text, language="en")
+        ]
+
+    return predict
 
 
-def run_presidio_eval() -> Dict[str, Any] | None:
+def run_presidio(text):
+    return create_predictor()(text) if PRESIDIO_AVAILABLE else []
+
+
+def run_presidio_eval():
     if not PRESIDIO_AVAILABLE:
         return None
-    from eval.run_eval import DUMMY_TEST_CASES, compute_metrics, fake_ground_truth
-    total_p = total_r = total_f = 0.0
-    n = 0
-    for text, _ in DUMMY_TEST_CASES:
-        gt = fake_ground_truth(text)
-        pred = run_presidio(text)
-        m = compute_metrics(pred, gt)
-        total_p += m["precision"]; total_r += m["recall"]; total_f += m["f1"]; n += 1
-    if n == 0:
-        return None
-    return {"precision": round(total_p/n,4), "recall": round(total_r/n,4), "f1": round(total_f/n,4), "support": n, "note": "Presidio baseline"}
+    from eval.run_eval import run_eval
+
+    return run_eval(detector="rules", presidio=True)["presidio"]["strict"]

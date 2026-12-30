@@ -12,7 +12,6 @@ Rules:
 
 from __future__ import annotations
 
-import io
 from pathlib import Path
 from typing import Sequence
 
@@ -41,6 +40,9 @@ def redact_pdf(
     ents: list[Entity],
     norm_doc: NormalizedDoc,
     fill_color: tuple[float, float, float] = (0, 0, 0),
+    *,
+    annotate: bool = False,
+    enabled_types: set[str] | None = None,
 ) -> bytes:
     """Apply true redactions to a PDF document using PyMuPDF.
 
@@ -56,47 +58,44 @@ def redact_pdf(
     if isinstance(pdf, (str, Path)):
         p = Path(pdf)
         if not p.exists():
-            raise FileNotFoundError(f"PDF not found: {p}")
+            raise FileNotFoundError("PDF not found")
         data = p.read_bytes()
     elif isinstance(pdf, bytes):
         data = pdf
     else:
         raise TypeError(f"Unsupported PDF input type: {type(pdf)}")
 
-    doc = pymupdf.open(stream=data, filetype="pdf")
-    try:
-        # Match entities to word boxes
-        word_matches = _find_words_for_entities(ents, norm_doc)
-
-        # Include visual PII words (faces, QR codes)
+    # Copy only pages, leaving behind the catalog, attachments, bookmarks,
+    # links, annotations and form fields. Never update the source incrementally.
+    with pymupdf.open(stream=data, filetype="pdf") as source, pymupdf.open() as doc:
+        doc.insert_pdf(source, links=False, annots=False, widgets=False)
+        doc.scrub(hidden_text=False)
+        matches = _find_words_for_entities(ents, norm_doc)
         for _, _, ref in norm_doc.spans:
-            if isinstance(ref, Word) and ref.text in ("[PHOTO]", "[QR]"):
-                word_matches.append((ref, ref.text[1:-1]))
+            if isinstance(ref, Word) and ref.text in ("[PHOTO]", "[QR]", "[BARCODE]"):
+                if enabled_types is None or ref.text in enabled_types:
+                    matches.append((ref, ref.text.strip("[]")))
 
-        # Group redaction rects by page
-        page_rects: dict[int, list[pymupdf.Rect]] = {}
-        for word, _ in word_matches:
-            pg = word.page
-            if pg not in page_rects:
-                page_rects[pg] = []
-            if 0 <= pg < len(doc):
-                # Word coordinates (x, y, w, h) with safe padding, clipped to page
-                rect = (pymupdf.Rect(word.x - 0.5, word.y - 0.5, word.x + word.w + 0.5, word.y + word.h + 0.5)) & doc[pg].rect
-                if not rect.is_empty and rect.is_valid:
-                    page_rects[pg].append(rect)
+        targets: dict[int, dict[tuple[int, ...], str]] = {}
+        for word, label in matches:
+            if not 0 <= word.page < len(doc):
+                raise ValueError("Invalid PDF page reference")
+            targets.setdefault(word.page, {})[(word.x, word.y, word.w, word.h)] = label
 
-        # Apply redactions to each page
-        for pg_idx, rects in page_rects.items():
-            if 0 <= pg_idx < len(doc):
-                page = doc[pg_idx]
-                for r in rects:
-                    # True redaction annotation
-                    page.add_redact_annot(r, fill=fill_color)
-                page.apply_redactions()
-
-        return doc.tobytes(garbage=4, deflate=True)
-    finally:
-        doc.close()
+        for page_index, boxes in targets.items():
+            page = doc[page_index]
+            bounds = page.rect * page.derotation_matrix
+            for (x, y, width, height), label in boxes.items():
+                rect = pymupdf.Rect(x - .5, y - .5, x + width + .5, y + height + .5) & bounds
+                if rect.is_empty or not rect.is_valid:
+                    raise ValueError("Invalid PDF redaction area")
+                page.add_redact_annot(
+                    rect, fill=fill_color, cross_out=False,
+                    text=label if annotate else None, fontsize=6, text_color=(1, 1, 1),
+                )
+            if not page.apply_redactions():
+                raise ValueError("PDF redaction failed")
+        return doc.tobytes(garbage=4, deflate=True, clean=True)
 
 
 def redact_pdf_pipeline(
@@ -129,11 +128,11 @@ def redact_pdf_pipeline(
     selected_ents = select(raw_ents, level=level, enabled_types=enabled_types)
 
     # 4. Apply true redaction
-    redacted_bytes = redact_pdf(data, selected_ents, norm_doc)
+    redacted_bytes = redact_pdf(data, selected_ents, norm_doc, enabled_types=enabled_types)
 
     return redacted_bytes, {
         "total_detected": len(raw_ents),
         "total_redacted": len(selected_ents),
-        "before_preview": norm_doc.text[:200] + ("..." if len(norm_doc.text) > 200 else ""),
+        "before_preview": f"{len(raw_ents)} text detections",
         "after_preview": f"{len(selected_ents)} items expunged from PDF",
     }

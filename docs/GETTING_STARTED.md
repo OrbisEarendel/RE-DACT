@@ -1,114 +1,83 @@
-# RE-DACT: Getting Started
+# Getting started with RE-DACT
 
-## Overview
+RE-DACT runs document redaction with local models. Start with a synthetic file and inspect the output and its report.
 
-RE-DACT is an offline document de-identification tool that redacts/masks/anonymizes sensitive data from text, images, and PDFs. It runs **100% offline** with no network calls at runtime.
+## Run in the prepared Codex cloud workspace
 
-## Quick Start (Local)
-
-### Prerequisites
-
-- Python **3.12** (3.14 breaks ML wheels)
-- [uv](https://astral.sh/uv/) package manager
-- Git
-
-### Setup
+From the cloud terminal, run:
 
 ```bash
-# Clone and enter the project
-git clone <repo-url> redact && cd redact
-
-# Create and activate virtual environment (fish shell)
-uv venv --python 3.12
-source .venv/bin/activate.fish
-
-# Install dependencies
-uv pip install torch --index-url https://download.pytorch.org/whl/cpu
-uv pip install -r requirements.txt
-
-# Download models (one-time, needs internet)
-python scripts/download_models.py
-
-# Verify installation
-pytest -q
+cd /workspace/RE-DACT
+export HF_HOME=/workspace/.redact-home/.cache/huggingface
+export PADDLE_PDX_CACHE_HOME=/workspace/.redact-home/.paddlex
+export OMP_NUM_THREADS=2
+.venv/bin/python server.py 3000
 ```
 
-### Run the application
+Open `http://127.0.0.1:3000/` in the **cloud desktop's browser**. Keep the server terminal running. The cloud machine's loopback address is separate from your laptop's loopback address.
+
+The prepared workspace already contains the Python environment and model caches. To check readiness from a second terminal, run:
 
 ```bash
-# Streamlit UI (offline mode, localhost)
-streamlit run app.py
+curl -fsS http://127.0.0.1:3000/api/health
 ```
 
-The UI will be available at `http://localhost:8501`.
+Look for `"ready": true`, with `ner` and `ocr` both true. If the UI reports missing models, check the cache paths and run the model downloader during setup. If port 3000 is already in use, check whether RE-DACT is already running or launch it on another port and open that URL.
 
-## Architecture
+## Install and run on your machine
 
-RE-DACT is a linear pipeline (AGENTS.md §5):
+You'll need Git, Python 3.12 and [uv](https://astral.sh/uv/). Installation and model downloads require internet access. Once both models are cached, processing runs locally.
 
-```
-input file
-  -> io/ (gate: validate type + size, route by format)
-  -> extract (text reader / table reader / OCR / PDF text / frames)
-  -> NormalizedDoc  (text + position map)
-  -> detect/ (regex+checksum, GLiNER, custom rules)  -> list[Entity]
-  -> merge()  (resolve overlaps)
-  -> policy/ (what is PII + level L1-L4)  -> list[Entity] to act on
-  -> transform/ (mask / generalize / pseudonymize / synthesize)
-  -> writers (text / dataset / image / pdf)
-  -> verify/ (re-scan, report, HMAC signature, audit log)
-  -> output file + report
-```
+1. Open your checkout in a terminal. Create the environment and install the CPU dependencies.
 
-## Modules
+   ```bash
+   uv venv --python 3.12
+   source .venv/bin/activate
+   uv pip install torch==2.9.1+cpu --index-url https://download.pytorch.org/whl/cpu
+   uv pip install -r requirements.txt
+   ```
 
-| Module | Purpose |
-|--------|---------|
-| `redact.entity` | Shared types `Entity`, `Word`, `NormalizedDoc` |
-| `redact.gate` | File validation + routing (magic numbers, allowlist) |
-| `redact.detect` | Regex+checksum, GLiNER NER, merge, visual PII |
-| `redact.extract` | Text/OCR/PDF extraction (PaddleOCR standalone) |
-| `redact.transform.levels.py` | L1/L2/L3/L4 text transformation |
-| `redact.writers` | Image/PDF redaction writers |
-| `redact.verify` | Rescan, signed reports, audit logs |
-| `policy.policy` | PII level table + `select()` function |
-| `eval/run_eval.py` | Precision/Recall/F1 evaluation harness |
+   In fish, activate with `source .venv/bin/activate.fish`.
 
-## Testing
+2. If you need local configuration, copy `.env.example` to `.env` if the file doesn't already exist. Keep the signing key private. With an empty `REDACT_HMAC_KEY`, the app marks reports unsigned.
+
+3. Download the models once, then start the local server.
+
+   ```bash
+   python scripts/download_models.py
+   python server.py 8000
+   ```
+
+4. Open `http://127.0.0.1:8000/` on the same machine. Press **Ctrl+C** in the server terminal when you're finished.
+
+## Try a synthetic file
+
+In a second terminal on the same machine:
 
 ```bash
-# Run test suite
-pytest -q
-
-# Expected: 491 passed, 5 failed (PaddlePaddle Windows env issue)
-# Core functionality: 100% pass
+demo_dir=$(mktemp -d)
+printf 'Contact: sample@example.com\n' > "$demo_dir/demo.txt"
+printf '%s\n' "$demo_dir/demo.txt"
 ```
 
-## Evaluation
+1. Upload the printed file path in the browser.
+2. Choose **L1 Light**, keep email detection enabled, then select **Start Redaction**.
+3. Download the output and check that the email was replaced with `[EMAIL]`. Download the JSON report separately. It records what the rescan detected and whether the report was signed.
+4. Select **Clear Job and Start Over** to remove the stored job results. Files you downloaded remain on your machine.
+
+You can also use the CLI from the repository root with the same environment and model cache settings. Use a new output directory on each run. The command writes `document.txt` and `report.json`. Exit status 2 means it saved output with residual detections.
 
 ```bash
-# Run evaluation harness
-python eval/run_eval.py
-
-# Outputs Precision/Recall/F1 comparison against Presidio baseline
-# and dummy Indian-document set metrics
+python -m app.cli "$demo_dir/demo.txt" --level 1 --out-dir "$demo_dir/output"
 ```
 
-## Security
+See [implementation status](IMPLEMENTATION_STATUS.md) for supported formats and [evaluation](EVALUATION.md) for the regression suite and benchmarks.
 
-- No network calls at runtime (offline mode)
-- Input processed in memory only
-- No raw PII in logs (types/counts only)
-- HMAC-signed reports via `verify/sign.py`
-- Model weights downloaded once via `scripts/download_models.py`
+## Container build behind a trusted proxy
 
-## Constraints (AGENTS.md)
+Use the host's trusted CA bundle as a BuildKit secret if HTTPS package or model requests require the proxy CA. The bundle is mounted during the build steps.
 
-- Rule 1: No raw PII in logs/error messages/reports
-- Rule 2: 100% offline at runtime
-- Rule 3: No third-party APIs for processing data
-- Rule 4: Input processed in memory only
-- Rule 5: Per detector/transform tests with TP/near-miss/messy-context
-- Rule 8: Every detector/transform ships with tests
-- Rule 9: No new dependency without asking
-- Rule 10: Do not claim a feature works until tests show it
+```fish
+docker build --secret id=build_ca,src=/etc/ssl/certs/ca-certificates.crt -t redact:local .
+docker compose config --quiet
+```
