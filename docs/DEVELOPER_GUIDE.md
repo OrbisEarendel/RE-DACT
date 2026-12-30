@@ -40,7 +40,7 @@ policy/policy.py        # Canonical PII type mapping + select()
 eval/run_eval.py        # Precision/Recall/F1 harness
 scripts/download_models.py  # One-time model downloader
 
-server.py               # HTTP backend (Streamlit UI + API)
+server.py               # Local web UI and HTTP API
 router.py               # Project routing (imported by redact/__init__.py)
 
 tests/                  # 12 test files (pytest)
@@ -133,8 +133,8 @@ area: what changed
 
 # PR
 # - Small PRs, reviewed by at least one other person
-# - 10-minute review target (hackathon speed)
-# - Hackathon day: use dummy data only, rehearse offline
+# - 10-minute review target
+# - Demo day: use dummy data only, rehearse offline
 
 # Merge
 # - main is always runnable
@@ -472,7 +472,7 @@ If `REDACT_OFFLINE=1`, any attempt at outbound request must fail loudly.
 - PaddleOCR: PP-OCRv6 detectors + recyclers
 - Run once; then 100% offline
 
-## CI / CD (Hackathon Mode)
+## CI / CD
 
 ### Local Verification
 
@@ -490,7 +490,7 @@ python scripts/download_models.py
 pytest -q  # 491 passed, 5 OCR env failures
 
 # 4. Quick smoke test
-streamlit run app.py  # UI at localhost:8501
+python server.py  # Local UI at 127.0.0.1:8000
 ```
 
 ### PR Checklist (before merge)
@@ -506,7 +506,7 @@ streamlit run app.py  # UI at localhost:8501
 - [ ] Tested offline (`REDACT_OFFLINE=1`)
 - [ ] Tested with dummy data only (no real PII)
 
-### Hackathon Day Checklist
+### Demo Day Checklist
 
 - [ ] Rehearse demo on actual demo laptop offline
 - [ ] Use dummy data only (no real Aadhaar/PAN/IDs)

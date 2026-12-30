@@ -11,7 +11,7 @@
 
 **RE-DACT**: an offline tool that redacts / masks / anonymizes sensitive data from text, datasets, images and PDFs, with a **user-controlled redaction level (L1 to L4)**, and reports residual detections from a scan of the exported bytes.
 
-Hackathon track: Blockchain & Cybersecurity (Software).
+Track: Blockchain & Cybersecurity (Software).
 
 **Judged on:** Precision / Recall / F1 on an open test set, gradational effect (the chosen level must visibly affect the result), variety of input formats, minimal data retention, speed, ease of use (UI), benchmark vs a COTS tool (Presidio), offline + web mode, minimal API dependency, secure coding.
 
@@ -294,8 +294,8 @@ Rules:
 | Browser UI and HTTP jobs | _TBD_ | |
 | Verify + report + eval | _TBD_ | |
 
-- `main` is always runnable. Work on short branches: `feat/<area>-<thing>`.
-- Small PRs, reviewed by at least one other person. Hackathon speed: 10-minute reviews, not zero reviews.
+- `master` is always runnable. Work on short branches: `feat/<area>-<thing>`.
+- Small PRs, reviewed by at least one other person. 10-minute reviews, not zero reviews.
 - Commit messages: `area: what changed`.
 - Before touching a shared type or signature (section 5): post in the team chat first.
 - Demo day: use **dummy data only**, and rehearse the demo on the actual demo laptop **offline**.

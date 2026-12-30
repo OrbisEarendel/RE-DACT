@@ -5,10 +5,9 @@ From the repository root with Python 3.12 dependencies and both model caches pre
 ```fish
 pytest -q
 python eval/run_eval.py --dataset dummy --detector both
-python eval/run_eval.py --dataset pdf-easy --detector both
 ```
 
-The dummy set contains independently marked synthetic text spans. Strict scoring requires matching category and offsets. Relaxed scoring allows overlapping spans with the same category. The bundled PDF labels are values, so the PDF split uses normalized value counts instead of typed spans. Do not compare PDF scores directly with typed span scores.
+The dummy set contains independently marked synthetic text spans. Strict scoring requires matching category and offsets. Relaxed scoring allows overlapping spans with the same category. The optional PDF split uses normalized value counts because its annotations contain values without typed spans. Do not compare PDF scores directly with typed span scores.
 
 Use `--dataset` with a local JSON file for additional annotated text. Pass `--presidio` in a separate evaluation environment containing Presidio Analyzer and the English spaCy model `en_core_web_lg`. The English baseline does not use RE-DACT's custom identifier rules. For offline runs with recent tldextract, set `TLDEXTRACT_PUBLIC_SUFFIX_LIST_URLS` to the empty string and use a writable `TLDEXTRACT_CACHE` directory. This uses the packaged suffix data.
 
@@ -26,9 +25,9 @@ Eight documents with 15 annotated spans. Presidio Analyzer 2.2.366 used the stoc
 
 This small fixture set emphasizes Indian identifiers. These scores describe this run and include first inference costs.
 
-## Bundled synthetic PDFs
+## Historical synthetic PDF benchmark
 
-The Easy split contains 30 PDFs. The comparison uses normalized values from the native text layer and bundled annotations.
+The Easy split was evaluated on 30 synthetic PDFs using normalized values from the native text layer and the dataset annotations. The dataset is now excluded from Git. To rerun it, place an approved copy in the expected layout under the ignored `Data/` directory and use `--dataset pdf-easy`.
 
 | Detector | Value precision | Value recall | Value F1 | Detection and scoring (s) |
 |---|---:|---:|---:|---:|

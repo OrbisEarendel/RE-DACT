@@ -42,10 +42,23 @@ def test_empty_or_invalid_datasets_rejected(tmp_path, rows):
         run_eval(str(dataset), detector="rules")
 
 
-def test_public_pdf_value_scoring():
+def test_public_pdf_value_scoring(tmp_path, monkeypatch):
+    import pymupdf
+    from eval import run_eval as runner
+
+    folder = tmp_path / "Data" / "fixture" / "pdf-deid-dataset-main"
+    labels = folder / "Mapping" / "all_phi"
+    images = folder / "PDF_Original" / "Easy"
+    labels.mkdir(parents=True)
+    images.mkdir(parents=True)
+    (labels / "pdf_deid_gts_easy.json").write_text(json.dumps({"sample.pdf": ["sample@example.test"]}))
+    with pymupdf.open() as pdf:
+        pdf.new_page().insert_text((50, 50), "Email: sample@example.test")
+        pdf.save(images / "sample.pdf")
+    monkeypatch.setattr(runner, "ROOT", tmp_path)
     result = run_eval("pdf-easy", detector="rules", limit=1)
     assert result["documents"] == 1
-    assert result["rules"]["value_matches"]["support"] > 0
+    assert result["rules"]["value_matches"]["f1"] == 1
     assert "strict" not in result["rules"]
 
 

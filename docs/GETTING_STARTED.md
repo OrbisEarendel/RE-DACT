@@ -11,18 +11,18 @@ cd /workspace/RE-DACT
 export HF_HOME=/workspace/.redact-home/.cache/huggingface
 export PADDLE_PDX_CACHE_HOME=/workspace/.redact-home/.paddlex
 export OMP_NUM_THREADS=2
-.venv/bin/python server.py 8000
+.venv/bin/python server.py 3000
 ```
 
-Open `http://127.0.0.1:8000/` in the **cloud desktop's browser**. Keep the server terminal running. The cloud machine's loopback address is separate from your laptop's loopback address.
+Open `http://127.0.0.1:3000/` in the **cloud desktop's browser**. Keep the server terminal running. The cloud machine's loopback address is separate from your laptop's loopback address.
 
 The prepared workspace already contains the Python environment and model caches. To check readiness from a second terminal, run:
 
 ```bash
-curl -fsS http://127.0.0.1:8000/api/health
+curl -fsS http://127.0.0.1:3000/api/health
 ```
 
-Look for `"ready": true`, with `ner` and `ocr` both true. If the UI reports missing models, check the cache paths and run the model downloader during setup. If port 8000 is already in use, check whether RE-DACT is already running or launch it on another port and open that URL.
+Look for `"ready": true`, with `ner` and `ocr` both true. If the UI reports missing models, check the cache paths and run the model downloader during setup. If port 3000 is already in use, check whether RE-DACT is already running or launch it on another port and open that URL.
 
 ## Install and run on your machine
 

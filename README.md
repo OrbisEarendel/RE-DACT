@@ -198,14 +198,13 @@ Runs the full suite of unit and integration tests across checksums, regex identi
 
 ## Evaluation & Benchmark
 
-Run the annotated dummy benchmark or the bundled synthetic PDF evaluation.
+Run the annotated dummy benchmark. The synthetic PDF evaluation also works with an approved local dataset.
 
 ```fish
 python eval/run_eval.py --dataset dummy --detector both
-python eval/run_eval.py --dataset pdf-easy --detector both
 ```
 
-For the optional Presidio comparison, use a separate evaluation environment with `presidio-analyzer` and `en_core_web_lg`, then pass `--presidio`. The dummy set uses typed spans. The bundled PDFs use normalized-value matches. See [the evaluation guide](docs/EVALUATION.md) for scoring and results.
+For the optional Presidio comparison, use a separate evaluation environment with `presidio-analyzer` and `en_core_web_lg`, then pass `--presidio`. The dummy set uses typed spans. The optional PDF comparison uses normalized-value matches. See [the evaluation guide](docs/EVALUATION.md) for scoring and results.
 
 ---
 

@@ -5,7 +5,6 @@ import argparse
 from collections import Counter
 import json
 from itertools import islice
-import os
 from pathlib import Path
 import re
 import sys
@@ -79,11 +78,13 @@ def _external(path):
 
 
 def _public_pdfs(split):
-    """Bundled public labels are repeated strings, without types or coordinates."""
+    """Local PDF labels are repeated strings, without types or coordinates."""
     import pymupdf
     from redact.extract.pdf import to_normalized
 
-    folder = next((ROOT / "Data").glob("*/pdf-deid-dataset-main"))
+    folder = next((ROOT / "Data").glob("*/pdf-deid-dataset-main"), None)
+    if folder is None:
+        raise ValueError("Place the optional PDF benchmark dataset under the ignored Data directory")
     labels = folder / "Mapping" / "all_phi" / f"pdf_deid_gts_{split}.json"
     files = {p.name: p for p in (folder / "PDF_Original").glob("*/*.pdf")}
     for name, gold in json.loads(labels.read_text(encoding="utf-8")).items():
@@ -125,21 +126,12 @@ def compute_metrics(predicted, ground_truth, *, relaxed=False):
 
 
 def _presidio():
-    # The stock baseline uses the packaged public suffix snapshot offline.
-    os.environ.setdefault("TLDEXTRACT_PUBLIC_SUFFIX_LIST_URLS", "")
-    # Do not allow Presidio's default spaCy engine to auto-install a language model.
-    import spacy
-    if not spacy.util.is_package("en_core_web_lg"):
-        raise RuntimeError("Missing local English model")
+    from eval.presidio_baseline import create_predictor
 
-    from presidio_analyzer import AnalyzerEngine
-    from presidio_analyzer.nlp_engine import SpacyNlpEngine
-    engine = SpacyNlpEngine(models=[{"lang_code": "en", "model_name": "en_core_web_lg"}])
-    analyzer = AnalyzerEngine(nlp_engine=engine, supported_languages=["en"])
+    baseline = create_predictor()
 
     def predict(text):
-        return [Entity(_label(r.entity_type), r.start, r.end)
-                for r in analyzer.analyze(text=text, language="en")]
+        return [Entity(_label(r["type"]), r["start"], r["end"]) for r in baseline(text)]
 
     return predict
 
