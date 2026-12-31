@@ -13,33 +13,18 @@ Rules:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Sequence
 
 import pymupdf
 
 from redact.entity import Entity, NormalizedDoc, Word
 from redact.transform import apply, reserve_originals
+from redact.writers._word_spans import WordSpanIndex, find_words_for_entities
 
 _VISUAL = {"[PHOTO]", "[QR]", "[BARCODE]"}
 
 
 class OversizedPDFRedaction(ValueError):
     """A detected region would cover almost the entire page."""
-
-
-def _find_words_for_entities(
-    ents: Sequence[Entity],
-    doc: NormalizedDoc,
-) -> list[tuple[Word, str]]:
-    """Match detected Entity char ranges against NormalizedDoc.spans to find corresponding Word boxes."""
-    matched: list[tuple[Word, str]] = []
-    for ent in ents:
-        for span_start, span_end, ref in doc.spans:
-            if not isinstance(ref, Word):
-                continue
-            if max(span_start, ent.start) < min(span_end, ent.end):
-                matched.append((ref, ent.type.upper()))
-    return matched
 
 
 def redact_pdf(
@@ -77,7 +62,7 @@ def redact_pdf(
     with pymupdf.open(stream=data, filetype="pdf") as source, pymupdf.open() as doc:
         doc.insert_pdf(source, links=False, annots=False, widgets=False)
         doc.scrub(hidden_text=False)
-        matches = _find_words_for_entities(ents, norm_doc)
+        matches = find_words_for_entities(ents, norm_doc)
         for _, _, ref in norm_doc.spans:
             if isinstance(ref, Word) and ref.text in _VISUAL:
                 if enabled_types is None or ref.text in enabled_types:
@@ -116,8 +101,11 @@ def insert_pdf_synthetic(pdf: bytes, scans: list[tuple[NormalizedDoc, list[Entit
     placed: dict[int, list[pymupdf.Rect]] = {}
     with pymupdf.open(stream=pdf, filetype="pdf") as doc:
         for source, _, selected in scans:
+            if not selected:
+                continue
+            index = WordSpanIndex(source)
             for entity in selected:
-                words = [word for word, _ in _find_words_for_entities([entity], source)]
+                words = list(index.words(entity))
                 if not words or any(w.text in _VISUAL or w.page != words[0].page for w in words):
                     continue
                 page = doc[words[0].page]

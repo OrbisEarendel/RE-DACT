@@ -23,6 +23,7 @@ from redact import (
     detect_visual_pii,
     redact_image,
 )
+from redact.writers._word_spans import find_words_for_entities
 
 
 def _make_canvas(w=300, h=100, fill=255) -> np.ndarray:
@@ -52,6 +53,22 @@ def test_redact_image_box_solid_black():
 
     # The region for w2 ("Smith", x=70:110, y=20:40) must be solid black (0, 0, 0)
     assert np.all(redacted[20:40, 70:110] == 0)
+
+
+@pytest.mark.parametrize(
+    ("span_order", "matched_order"),
+    [((0, 1, 2), (0, 1)), ((2, 1, 0), (1, 0)), ((0, 3, 1, 2), (0, 3, 1))],
+)
+def test_word_lookup_preserves_half_open_matches_and_order(span_order, matched_order):
+    words = [Word(text, 0, 0, 20, 10, 1) for text in ("Alpha", "Beta", "[QR]", "ha")]
+    ranges = [(0, 5), (5, 9), (9, 13), (3, 5)]
+    spans = [(*ranges[i], words[i]) for i in span_order] + [(2, 12, "other"), (6, 6, words[0])]
+    doc = NormalizedDoc("AlphaBeta[QR]", spans)
+    entities = [Entity("visual", 9, 13), Entity("empty", 6, 6), Entity("partial", 4, 9)]
+
+    assert find_words_for_entities(entities, doc) == [
+        (words[2], "VISUAL"), *((words[i], "PARTIAL") for i in matched_order),
+    ]
 
 
 def test_redact_image_photo_word():

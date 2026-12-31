@@ -42,6 +42,15 @@ def test_merge_longer_span_wins_on_tie():
     assert result[0] == e_long
 
 
+def test_merge_keeps_nested_overlaps_together_and_preserves_ties():
+    wide = Entity("organization", 0, 10, 0.8)
+    inner = Entity("city", 2, 3, 0.7)
+    winner = Entity("person", 6, 8, 0.9)
+    tied = Entity("email", 6, 8, 0.9)
+    adjacent = Entity("date", 10, 12)
+    assert merge([adjacent, winner, wide, tied, inner]) == [inner, winner, adjacent]
+
+
 def test_detect_empty_text():
     assert detect("") == []
     assert detect("    ") == []

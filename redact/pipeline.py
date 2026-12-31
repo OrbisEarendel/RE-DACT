@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from itertools import chain
 from pathlib import Path
 
@@ -190,8 +191,9 @@ def _text_output(prepared, level, enabled_types, rules, mapping, preview, previe
         residuals.extend(hits)
         scanned_images += 1
 
+    scan_value = lru_cache(maxsize=256)(detect) if ext in TABLES else detect
     for value, header in _text_fields(out, ext, encoding, scan_picture if ext == "xlsx" else None):
-        hits = list(detect(value))
+        hits = list(scan_value(value))
         if rules:
             # A user's ignore rule must not suppress a risk on reinspection.
             hits = adjust(value, hits, [r for r in rules if r["type"] != "IGNORE"])

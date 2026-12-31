@@ -73,6 +73,34 @@ def test_scanned_pdf_with_native_number_uses_full_ocr(monkeypatch):
         assert check[0].get_pixmap().pixel(35, 35) == (0, 0, 0)
 
 
+def test_rotated_pdf_shares_contiguous_bgr_raster(monkeypatch):
+    images = []
+
+    def capture(image, page):
+        images.append(image)
+        return []
+
+    monkeypatch.setattr(pdf, "ocr", capture)
+    monkeypatch.setattr(pdf, "detect_visual_pii", capture)
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=67, height=41)
+        pixels = np.full((41, 67, 3), (255, 0, 0), dtype=np.uint8)
+        page.insert_image(page.rect, stream=_png(pixels))
+        page.draw_rect(pymupdf.Rect(4, 5, 24, 16), color=None, fill=(1, 0, 0), fill_opacity=.5)
+        page.set_rotation(90)
+        data = doc.tobytes()
+
+    plan = route(data, "sample.pdf")
+    with pymupdf.open(stream=data, filetype="pdf") as doc:
+        png = doc[0].get_pixmap(dpi=plan.ocr_dpi, annots=False).tobytes("png")
+    expected = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
+
+    pdf.to_normalized(data, plan)
+    assert len(images) == 2 and images[0] is images[1]
+    assert images[0].flags.c_contiguous
+    np.testing.assert_array_equal(images[0], expected)
+
+
 def test_pdf_strips_auxiliary_data_and_rotated_text():
     with pymupdf.open() as doc:
         page = doc.new_page(width=390, height=130)
@@ -120,7 +148,7 @@ def test_pdf_level_four_removes_original_and_writes_synthetic_text(monkeypatch, 
             page.insert_image(page.rect, stream=_png(pixels))
             def scan(image, page):
                 scale = 300 / 72
-                crop = cv2.imdecode(np.frombuffer(image, np.uint8), cv2.IMREAD_GRAYSCALE)
+                crop = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
                 if (crop[round(43 * scale):round(56 * scale), round(80 * scale):round(185 * scale)] < 60).any():
                     return [Word("MRN:", 45, 185, 80, 55, 1, page), Word(original, 306, 181, 646, 85, 1, page)]
                 return []

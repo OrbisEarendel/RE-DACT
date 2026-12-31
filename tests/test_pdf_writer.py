@@ -14,6 +14,7 @@ import pytest
 import pymupdf
 
 from redact.entity import Entity, NormalizedDoc, Word
+from redact.writers import pdf as pdf_writer
 from redact.writers.pdf import redact_pdf, redact_pdf_pipeline
 
 
@@ -63,3 +64,27 @@ def test_redact_pdf_pipeline_end_to_end():
 
     # Direct identifiers should be removed
     assert "9876543210" not in text_after
+
+
+def test_pdf_synthetic_insertion_indexes_each_scan_once(monkeypatch):
+    class CountedSpans(list):
+        passes = 0
+
+        def __iter__(self):
+            self.passes += 1
+            return super().__iter__()
+
+    spans = CountedSpans([
+        (0, 5, Word("Alpha", 20, 20, 70, 20, 1)),
+        (6, 10, Word("Beta", 100, 20, 70, 20, 1)),
+    ])
+    source = NormalizedDoc("Alpha Beta", spans)
+    selected = [Entity("person", 0, 5), Entity("person", 6, 10)]
+    monkeypatch.setattr(pdf_writer, "apply", lambda value, *_: {"Alpha": "One", "Beta": "Two"}[value])
+    with pymupdf.open() as blank:
+        blank.new_page()
+        output = pdf_writer.insert_pdf_synthetic(blank.tobytes(), [(source, selected, selected)])
+
+    assert spans.passes == 1
+    with pymupdf.open(stream=output, filetype="pdf") as result:
+        assert result[0].get_text().split() == ["One", "Two"]
