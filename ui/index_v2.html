@@ -186,21 +186,14 @@ const API={
 const LEVELS=[
   ['L1 Light','Direct identifiers: Names, Aadhaar, PAN, Passport, USN, Phone, Email, Bank accounts, Cards, UPI, Biometric Photos & QR are masked.'],
   ['L2 Medium','L1 direct identifiers are masked, plus quasi-identifiers are generalised (e.g. age 34 to 30s, dates to month/year, surgeon to Doctor).'],
-  ['L3 Strong','L2 plus location, city, residential address, pin codes and organisational data are redacted or pseudonymised.'],
-  ['L4 Synthetic','Replace selected text values with synthetic values. Image, PDF and video areas are covered or removed.']
+  ['L3 Strong','Use consistent pseudonyms for selected text within a job. This level adds location and organisational data.'],
+  ['L4 Synthetic','Generate synthetic values for selected text, table cells, and PDF text that fits the redacted area. Other selected regions are covered or removed.']
 ];
 
 const SAMPLE=[
-  ['Dr. Ramesh Patel (age 34)',['[PERSON] (age 34)','Doctor (30s)','Doctor (30s)','Dr. Alok Verma (40s)']],
-  ' at ',
-  ['Apollo Hospital, Bengaluru',['Apollo Hospital, Bengaluru','Apollo Hospital, Bengaluru','[ORGANIZATION], [CITY]','Fortis Clinic, Mysuru']],
-  ' called on ',
-  ['14/08/2023',['14/08/2023','Aug 2023','Aug 2023','19/11/2022']],
-  ' from ',
-  ['9876543210',['XXXXXX3210','XXXXXX3210','XXXXXX3210','9845112233']],
-  ' (Aadhaar: ',
-  ['3675 9834 6016',['XXXXXXXX6016','XXXXXXXX6016','XXXXXXXX6016','4521 8892 1034']],
-  ').'
+  ['Email: ','sample@example.com',['[EMAIL]','[EMAIL]','alias-one@example.net','alias-two@example.net']],
+  ['Age: ','34',['34','30s','47','52']],
+  ['Email: ','sample@example.com',['[EMAIL]','[EMAIL]','alias-one@example.net','alias-three@example.net']]
 ];
 
 const TYPES={txt:'t',log:'t',json:'t',csv:'s',tsv:'s',xlsx:'s',pdf:'d',png:'i',jpg:'i',jpeg:'i',mp4:'v'};
@@ -213,6 +206,10 @@ const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&'
 const ext=n=>(n.split('.').pop()||'').toLowerCase();
 const size=b=>b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':(b/1048576).toFixed(1)+' MB';
 const ok=e=>Boolean(S.eng?.formats.includes(e));
+const eligibleTypes=()=>Object.keys(S.eng?.types||{}).filter(type=>S.eng.types[type]<=S.level+1).sort();
+const activeTypes=()=>eligibleTypes().filter(type=>!S.disabledTypes.has(type));
+const correctionTypes=()=>activeTypes().filter(type=>!type.startsWith('['));
+const typeLabel=type=>type.replaceAll('_',' ');
 
 function addFiles(list){
   let bad=[];
@@ -259,7 +256,7 @@ const V={
   },
   level(){
     const L=LEVELS[S.level];
-    const mk=i=>SAMPLE.map(p=>typeof p==='string'?esc(p):i===null?p[0]:`<mark>${p[1][i]}</mark>`).join('');
+    const mk=i=>SAMPLE.map(([label,input,outputs])=>`${esc(label)}${i===null?esc(input):`<mark>${esc(outputs[i])}</mark>`}`).join('<br>');
     return `
       <div class="eyebrow">PRIVACY POLICY</div>
       <h1>Select redaction intensity.</h1>
@@ -272,18 +269,21 @@ const V={
           <p>${L[1]}</p>
           <div class="ex-box">
             <small>Example input</small><p>${mk(null)}</p>
-            <small>Illustrative output</small><p>${mk(S.level)}</p>
+            <small>Illustrative text output</small><p>${mk(S.level)}</p>
           </div>
         </div>
       </div>
       <details class="note"><summary>Choose categories</summary>
-        ${Object.entries(S.eng?.types||{}).filter(([,level])=>level<=S.level+1).sort().map(([type])=>
+        ${eligibleTypes().map(type=>
           `<label style="display:block"><input type="checkbox" data-type="${esc(type)}" ${S.disabledTypes.has(type)?'':'checked'}>
-           ${esc(type.replaceAll('_',' '))}</label>`).join('')}
+           ${esc(typeLabel(type))}</label>`).join('')}
       </details>
       <div class="acts"><button class="btn" data-go="files">Back</button><button class="btn p" data-go="review">Continue</button></div>`;
   },
   review(){
+    const categories=activeTypes();
+    const corrections=correctionTypes();
+    const selected=S.rule?.type==='IGNORE'||corrections.includes(S.rule?.type)?S.rule.type:'';
     return `
       <div class="eyebrow">CONFIRMATION</div>
       <h1>Ready to execute.</h1>
@@ -291,25 +291,26 @@ const V={
       <dl class="sum">
         <div><dt>Files</dt><dd>${S.files.length} selected<br><small style="color:var(--tx3)">${S.files.slice(0,5).map(f=>esc(f.file.name)).join(', ')}${S.files.length>5?` +${S.files.length-5} more`:''}</small></dd></div>
         <div><dt>Level</dt><dd>${LEVELS[S.level][0]}</dd></div>
-        <div><dt>Scope</dt><dd>${LEVELS[S.level][1]}</dd></div>
+        <div><dt>Enabled categories</dt><dd>${categories.length?categories.map(type=>esc(typeLabel(type))).join(', '):'None'}</dd></div>
       </dl>
       ${S.files.some(f=>['txt','log'].includes(f.ext))?`<label class="note">
         <input type="checkbox" data-preview ${S.preview?'checked':''}>
         Show optional text excerpts across levels. Excerpts can contain sensitive values.</label>`:''}
-      ${S.files.some(f=>['i','d','v'].includes(TYPES[f.ext]))?`<label class="note">
+      ${S.files.some(f=>['i','v'].includes(TYPES[f.ext])||(TYPES[f.ext]==='d'&&S.level!==3))?`<label class="note">
         <input type="checkbox" data-annotate ${S.annotate?'checked':''}>
         Label covered regions where possible</label>`:''}
-      ${S.files.every(f=>['t','s'].includes(TYPES[f.ext]))?`<details class="note">
+      ${S.files.every(f=>['t','s'].includes(TYPES[f.ext]))?`<details class="note" ${S.rule?'open':''}>
         <summary>Optional literal correction for this batch</summary>
         <label>Text to match <input type="password" data-rule-value autocomplete="off"
           maxlength="512" value="${esc(S.rule?.value||'')}"></label>
         <label>Category <select data-rule-type>
-          ${['IGNORE',...Object.keys(S.eng?.types||{}).filter(type=>!type.startsWith('[')).sort()].map(type=>
-            `<option value="${esc(type)}" ${S.rule?.type===type?'selected':''}>${type==='IGNORE'?'Ignore exact detected span':esc(type)}</option>`).join('')}
+          <option value="" ${!selected?'selected':''}>Choose a category or action</option>
+          ${[...corrections,'IGNORE'].map(type=>
+            `<option value="${esc(type)}" ${selected===type?'selected':''}>${type==='IGNORE'?'Ignore exact detected span':esc(typeLabel(type))}</option>`).join('')}
         </select></label>
         <p>Matches are case sensitive. The value is kept for this batch only.</p>
       </details>`:''}
-      ${S.msg?`<div class="note er">${esc(S.msg)}</div>`:''}
+      ${S.msg?`<div class="note er" role="alert">${esc(S.msg)}</div>`:''}
       <div class="acts"><button class="btn" data-go="level">Back</button><button class="btn p" data-start>Start Redaction</button></div>`;
   },
   processing(){
@@ -363,7 +364,15 @@ const V={
 };
 
 function render(){stepper();$('#main').innerHTML=`<div class="screen">${V[S.step]()}</div>`}
-function go(s){S.step=s;S.msg='';render();scrollTo(0,0)}
+function readRule(){
+  const value=$('[data-rule-value]')?.value||'';
+  const type=$('[data-rule-type]')?.value||'';
+  return value||type?{value,type}:null;
+}
+function go(s){
+  if(S.step==='review')S.rule=readRule();
+  S.step=s;S.msg='';render();scrollTo(0,0);
+}
 
 async function pollJob(id){
   try{
@@ -385,13 +394,15 @@ async function pollJob(id){
 }
 
 async function start(){
+  S.rule=readRule();
   if(!S.eng?.models.ner || (!S.eng.models.ocr && S.files.some(f=>['i','d','v'].includes(TYPES[f.ext])))){
     S.msg='Required models are unavailable. Run model setup and reload.';
     return render();
   }
-  const value=$('[data-rule-value]')?.value;
-  const type=$('[data-rule-type]')?.value;
-  S.rule=value?.trim()?{value,type}:null;
+  if(S.rule&&(!S.rule.value.trim()||!['IGNORE',...correctionTypes()].includes(S.rule.type))){
+    S.msg='Enter the text to match and choose a category or action for the correction.';
+    return render();
+  }
   S.step='processing';
   S.job={progress:0,files:[]};
   render();

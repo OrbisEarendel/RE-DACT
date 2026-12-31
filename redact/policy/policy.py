@@ -80,6 +80,8 @@ _L1 = {
     "GSTIN",            # GST Identification Number
     "ABHA_ID",          # Ayushman Bharat Health Account ID
     "USN",              # University Seat Number — uniquely identifies a student
+    "STUDENT_ID",       # Roll, enrollment or exam identifier
+    "MEDICAL_RECORD_ID",  # Patient identifier in a medical system
     # Contact / online identifiers (DPDP §2(t))
     "PERSON",           # Full name of an individual
     "PHONE",            # Mobile / landline number

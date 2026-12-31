@@ -173,6 +173,50 @@ def test_pipeline_l3_reuses_names_across_records(monkeypatch, ext, raw):
     assert out.report["total_entities"] == 4
 
 
+def test_table_verification_rescans_each_file_and_counts_repeated_hits(monkeypatch):
+    from redact import pipeline
+    from redact.detect.regex_rules import find
+
+    scanned = []
+
+    def detect(value):
+        scanned.append(value)
+        return find(value)
+
+    monkeypatch.setattr(pipeline, "detect", detect)
+    value = "sample@example.invalid"
+    raw = f"{value}\n{value}\n{value}\n".encode()
+    rules = [{"value": value, "type": "IGNORE"}]
+    mapping = {}
+
+    for name in ("first.csv", "second.csv"):
+        result = pipeline.process(raw, name, rules=rules, mapping=mapping)
+        assert result.data == raw
+        assert result.report["residual_by_type"] == {"EMAIL": 3}
+        assert result.report["residual_risk"] == 3
+
+    assert scanned == [value] * 4  # One source scan and one output scan per file.
+
+
+def test_table_verification_applies_header_fallback_per_cell(monkeypatch):
+    from redact import pipeline
+
+    scanned = []
+
+    def detect(value):
+        scanned.append(value)
+        return []
+
+    monkeypatch.setattr(pipeline, "detect", detect)
+    raw = b"Name,City,Notes\nDemo,Demo,Demo\nDemo,Demo,Demo\n"
+    result = pipeline.process(raw, "sample.csv", enabled_types=set())
+
+    assert result.data == raw
+    assert result.report["residual_by_type"] == {"PERSON": 2, "CITY": 2}
+    assert result.report["residual_risk"] == 4
+    assert scanned.count("Demo") == 4  # Three source headers and one output scan.
+
+
 def test_workbook_serialization_failure_never_uses_tempfile(monkeypatch):
     raw = workbook_bytes()
     monkeypatch.setattr(_writer, "create_temporary_file", lambda: pytest.fail("temporary worksheet"))

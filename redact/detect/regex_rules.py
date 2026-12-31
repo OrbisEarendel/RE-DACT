@@ -22,6 +22,7 @@ from redact.entity import Entity
 
 from . import regex_types as T
 from .checksum import gstin_valid, luhn_valid, verhoeff_valid
+from .merge import _overlap_groups
 
 SOURCE = "regex"
 SCORE = 1.0
@@ -331,7 +332,20 @@ def _overlaps(a: Entity, b: Entity) -> bool:
 def resolve(ents: list[Entity], text: str) -> list[Entity]:
     """Remove overlaps: higher score wins, then longer span, then type priority (same rule as
     AGENTS.md `merge()`). Free-text spans that lose are cut around the winners, not discarded."""
-    order = sorted(ents, key=lambda e: (-e.score, -(e.end - e.start), _PRIO.get(e.type, 99), e.start))
+    # An explicit account label identifies the value more directly than a card checksum.
+    accounts = {(e.start, e.end) for e in ents if e.type == T.BANK_ACCOUNT}
+    candidates = [e for e in ents if e.type != T.CARD_NUMBER or (e.start, e.end) not in accounts]
+    kept: list[Entity] = []
+    for group in _overlap_groups(candidates):
+        if len(group) == 1:
+            kept.extend(group)
+            continue
+        kept.extend(_resolve_group(group, text))
+    return kept
+
+
+def _resolve_group(candidates: list[Entity], text: str) -> list[Entity]:
+    order = sorted(candidates, key=lambda e: (-e.score, -(e.end - e.start), _PRIO.get(e.type, 99), e.start))
     kept: list[Entity] = []
     for e in order:
         clash = [k for k in kept if _overlaps(e, k)]

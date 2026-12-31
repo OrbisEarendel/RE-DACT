@@ -13,26 +13,18 @@ Rules:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Sequence
 
 import pymupdf
 
 from redact.entity import Entity, NormalizedDoc, Word
+from redact.transform import apply, reserve_originals
+from redact.writers._word_spans import WordSpanIndex, find_words_for_entities
+
+_VISUAL = {"[PHOTO]", "[QR]", "[BARCODE]"}
 
 
-def _find_words_for_entities(
-    ents: Sequence[Entity],
-    doc: NormalizedDoc,
-) -> list[tuple[Word, str]]:
-    """Match detected Entity char ranges against NormalizedDoc.spans to find corresponding Word boxes."""
-    matched: list[tuple[Word, str]] = []
-    for ent in ents:
-        for span_start, span_end, ref in doc.spans:
-            if not isinstance(ref, Word):
-                continue
-            if max(span_start, ent.start) < min(span_end, ent.end):
-                matched.append((ref, ent.type.upper()))
-    return matched
+class OversizedPDFRedaction(ValueError):
+    """A detected region would cover almost the entire page."""
 
 
 def redact_pdf(
@@ -70,9 +62,9 @@ def redact_pdf(
     with pymupdf.open(stream=data, filetype="pdf") as source, pymupdf.open() as doc:
         doc.insert_pdf(source, links=False, annots=False, widgets=False)
         doc.scrub(hidden_text=False)
-        matches = _find_words_for_entities(ents, norm_doc)
+        matches = find_words_for_entities(ents, norm_doc)
         for _, _, ref in norm_doc.spans:
-            if isinstance(ref, Word) and ref.text in ("[PHOTO]", "[QR]", "[BARCODE]"):
+            if isinstance(ref, Word) and ref.text in _VISUAL:
                 if enabled_types is None or ref.text in enabled_types:
                     matches.append((ref, ref.text.strip("[]")))
 
@@ -89,13 +81,57 @@ def redact_pdf(
                 rect = pymupdf.Rect(x - .5, y - .5, x + width + .5, y + height + .5) & bounds
                 if rect.is_empty or not rect.is_valid:
                     raise ValueError("Invalid PDF redaction area")
+                if rect.get_area() >= bounds.get_area() * .8:
+                    raise OversizedPDFRedaction("PDF detection is too large to redact safely")
                 page.add_redact_annot(
                     rect, fill=fill_color, cross_out=False,
                     text=label if annotate else None, fontsize=6, text_color=(1, 1, 1),
                 )
-            if not page.apply_redactions():
+            if not page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS,
+                                         graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED):
                 raise ValueError("PDF redaction failed")
         return doc.tobytes(garbage=4, deflate=True, clean=True)
+
+
+def insert_pdf_synthetic(pdf: bytes, scans: list[tuple[NormalizedDoc, list[Entity], list[Entity]]]) -> bytes:
+    """Place synthetic text in single-line boxes after all original-content removal passes."""
+    mapping = {}
+    reserve_originals(mapping, (source.text[e.start:e.end] for source, hits, _ in scans for e in hits))
+    font = pymupdf.Font("helv")
+    placed: dict[int, list[pymupdf.Rect]] = {}
+    with pymupdf.open(stream=pdf, filetype="pdf") as doc:
+        for source, _, selected in scans:
+            if not selected:
+                continue
+            index = WordSpanIndex(source)
+            for entity in selected:
+                words = list(index.words(entity))
+                if not words or any(w.text in _VISUAL or w.page != words[0].page for w in words):
+                    continue
+                page = doc[words[0].page]
+                bounds = page.rect * page.derotation_matrix
+                boxes = sorted((pymupdf.Rect(w.x, w.y, w.x + w.w, w.y + w.h) for w in words),
+                               key=lambda box: box.x0)
+                height = min(box.height for box in boxes)
+                if (max(box.y0 for box in boxes) >= min(box.y1 for box in boxes)
+                        or any(right.x0 - left.x1 > height for left, right in zip(boxes, boxes[1:]))):
+                    continue
+                area = boxes[0] | boxes[-1]
+                area &= bounds
+                if area.is_empty or any(area.intersects(other) for other in placed.get(page.number, [])):
+                    continue
+                value = source.text[entity.start:entity.end]
+                replacement = apply(value, [Entity(entity.type, 0, len(value))], 4, mapping)
+                if (replacement in (value, "[REDACTED]") or not replacement.isprintable()
+                        or any(not font.has_glyph(ord(char), fallback=False) for char in replacement)):
+                    continue
+                size = min(14, area.height / (font.ascender - font.descender),
+                           area.width / font.text_length(replacement, fontsize=1))
+                if size < 6:
+                    continue
+                page.insert_text((area.x0, area.y0 + font.ascender * size), replacement, fontsize=size)
+                placed.setdefault(page.number, []).append(area)
+        return doc.tobytes(garbage=4, deflate=True, clean=True) if placed else pdf
 
 
 def redact_pdf_pipeline(
@@ -109,30 +145,18 @@ def redact_pdf_pipeline(
     Returns:
         tuple[bytes, dict]: (redacted_pdf_bytes, summary_dict)
     """
-    from redact.extract.pdf import to_normalized
-    from redact.detect import detect
-    from redact.policy.policy import select
+    from redact.media import process_pdf
 
     if isinstance(pdf, (str, Path)):
         data = Path(pdf).read_bytes()
     else:
         data = pdf
 
-    # 1. Extract to NormalizedDoc
-    norm_doc = to_normalized(data)
-
-    # 2. Detect all PII entities
-    raw_ents = detect(norm_doc.text, threshold=threshold)
-
-    # 3. Filter entities through policy
-    selected_ents = select(raw_ents, level=level, enabled_types=enabled_types)
-
-    # 4. Apply true redaction
-    redacted_bytes = redact_pdf(data, selected_ents, norm_doc, enabled_types=enabled_types)
+    redacted_bytes, selected, residuals, detected = process_pdf(data, level, enabled_types, False, threshold)
 
     return redacted_bytes, {
-        "total_detected": len(raw_ents),
-        "total_redacted": len(selected_ents),
-        "before_preview": f"{len(raw_ents)} text detections",
-        "after_preview": f"{len(selected_ents)} items expunged from PDF",
+        "total_detected": detected,
+        "total_redacted": len(selected),
+        "before_preview": f"{detected} detections",
+        "after_preview": f"{len(residuals)} residual detections",
     }

@@ -12,7 +12,7 @@ Rules:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 import cv2
 import numpy as np
@@ -21,22 +21,7 @@ from PIL import Image
 from redact.entity import Entity, NormalizedDoc, Word
 from redact.detect.visual import _ensure_bgr_image
 from redact.policy.policy import select
-
-
-def _find_words_for_entities(
-    ents: Sequence[Entity],
-    doc: NormalizedDoc,
-) -> list[tuple[Word, str]]:
-    """Match detected Entity char ranges against NormalizedDoc.spans to find corresponding OCR words."""
-    matched: list[tuple[Word, str]] = []
-    for ent in ents:
-        for span_start, span_end, ref in doc.spans:
-            if not isinstance(ref, Word):
-                continue
-            # Overlap check between [span_start, span_end) and [ent.start, ent.end)
-            if max(span_start, ent.start) < min(span_end, ent.end):
-                matched.append((ref, ent.type.upper()))
-    return matched
+from redact.writers._word_spans import find_words_for_entities
 
 
 def redact_image(
@@ -66,7 +51,7 @@ def redact_image(
 
     # 1. Collect target bounding boxes from text entities
     targets: list[tuple[int, int, int, int, str]] = []
-    text_matches = _find_words_for_entities(ents, doc)
+    text_matches = find_words_for_entities(ents, doc)
     for w, label in text_matches:
         targets.append((w.x, w.y, w.w, w.h, label))
 

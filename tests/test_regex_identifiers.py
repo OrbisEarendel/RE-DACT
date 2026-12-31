@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from redact.detect.checksum import gstin_check_char, luhn_check_digit, verhoeff_check_digit  # noqa: E402
 from redact.detect.regex_rules import (  # noqa: E402
     find, find_all, find_card, find_email, find_gstin, find_ifsc, find_network_ids, find_phone,
-    find_profile_urls, find_upi, find_vehicle_and_licence, normalize,
+    find_profile_urls, find_upi, find_vehicle_and_licence, normalize, resolve,
 )
 from redact.entity import Entity  # noqa: E402
 
@@ -326,6 +326,30 @@ def test_free_text_span_is_cut_around_a_phone_number_not_dropped():
     assert ("PHONE", "98765 43210") in got
     assert any(t == "ADDRESS" and "MG Road" in s for t, s in got)
     assert any(t == "ADDRESS" and "Karnataka" in s for t, s in got)
+
+
+def test_resolve_carves_address_around_account_and_keeps_disjoint_hit():
+    text = "Alpha, ABC, Central | West"
+    address = Entity("ADDRESS", 0, 19, 0.8, "regex")
+    card = Entity("CARD_NUMBER", 7, 10, 1.0, "regex")
+    account = Entity("BANK_ACCOUNT", 7, 10, 0.9, "regex")
+    city = Entity("CITY", 22, 26, 0.8, "regex")
+    assert resolve([city, card, address, account], text) == [
+        Entity("ADDRESS", 0, 5, 0.8, "regex"),
+        account,
+        Entity("ADDRESS", 12, 19, 0.8, "regex"),
+        city,
+    ]
+
+
+def test_resolve_preserves_carving_around_empty_span():
+    empty = Entity("PHONE", 5, 5)
+    address = Entity("ADDRESS", 0, 11, 0.8)
+    assert resolve([address, empty], "Alpha Bravo") == [
+        Entity("ADDRESS", 0, 5, 0.8),
+        empty,
+        Entity("ADDRESS", 6, 11, 0.8),
+    ]
 
 
 def test_entities_are_plain_entity_objects_with_source_regex():

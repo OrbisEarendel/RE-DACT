@@ -119,6 +119,41 @@ def test_bank_account_messy_context():
     assert ("BANK_ACCOUNT", "5010012345") in got
 
 
+def test_account_label_disambiguates_a_card_checksum_match():
+    number = "50100123456789"
+    account = f"A/c No: {number} | IFSC: SBIN0001234"
+    assert texts(find(account), account) == [
+        ("BANK_ACCOUNT", number), ("IFSC", "SBIN0001234"),
+    ]
+    card = f"Card: {number}"
+    assert texts(find(card), card) == [("CARD_NUMBER", number)]
+
+
+@pytest.mark.parametrize("text, kind, value", [
+    ("Student Roll No. 24-CS-117", "STUDENT_ID", "24-CS-117"),
+    ("Student ID: 4012888888881881", "STUDENT_ID", "4012888888881881"),
+    ("Roll No:\n  8271", "STUDENT_ID", "8271"),
+    ("Hall Ticket No: EX/24/114", "STUDENT_ID", "EX/24/114"),
+    ("MRN: CH-23918", "MEDICAL_RECORD_ID", "CH-23918"),
+    ("OPD No. OP-2880", "MEDICAL_RECORD_ID", "OP-2880"),
+])
+def test_labelled_record_identifiers(text, kind, value):
+    assert texts(find(text), text) == [(kind, value)]
+
+
+@pytest.mark.parametrize("text", ["total marks 98", "roll of honour 2024", "MRN: unavailable", "student count: 40"])
+def test_record_identifiers_require_an_explicit_label(text):
+    assert not C.find_record_ids(text)
+
+
+def test_marks_card_name_without_a_separator():
+    same_line = "Name of the Candidate CASEY SAMPLE"
+    next_line = "Mother's Name\nROBIN SAMPLE"
+    assert texts(find(same_line), same_line) == [("PERSON", "CASEY SAMPLE")]
+    assert texts(find(next_line), next_line) == [("PERSON", "ROBIN SAMPLE")]
+    assert not find("Candidate Name\nMathematics 92")
+
+
 # -------------------------------------------------------------------- passport
 
 @pytest.mark.parametrize("pp", ["J8369854", "A1234567", "p1234567", "K83 69854"])
@@ -345,6 +380,18 @@ def test_address_city_org_job():
     assert ("CITY", "Udupi") in got and ("CITY", "Dakshina Kannada") in got
     assert ("ORGANIZATION", "Acme Pvt Ltd") in got and ("ORGANIZATION", "SDM College") in got
     assert ("JOB_TITLE", "Software Engineer") in got and ("JOB_TITLE", "Teacher") in got
+
+
+@pytest.mark.parametrize("separator", ["\n", "\r\n"])
+def test_address_comma_wrap_stops_before_next_field(separator):
+    address = f"12 Example Road,{separator}  Example City 574219"
+    text = f"Address: {address}{separator}Name: Casey Sample"
+    assert labelled(text) == [("PERSON", "Casey Sample"), ("ADDRESS", address)]
+
+
+@pytest.mark.parametrize("next_line", ["Phone: 9876543210", "Call for details", "Item  Total"])
+def test_address_comma_wrap_leaves_other_lines_alone(next_line):
+    assert labelled(f"Address: Example Road,\n{next_line}") == [("ADDRESS", "Example Road")]
 
 
 @pytest.mark.parametrize("text", [

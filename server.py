@@ -18,6 +18,7 @@ from redact.gate import GateConfig, GateError
 from redact.media import video_available
 from redact.policy import LEVEL_TABLE
 from redact.runtime import readiness, restrict_network
+from redact.writers.pdf import OversizedPDFRedaction
 
 BASE_DIR = Path(__file__).resolve().parent
 UI_FILE = BASE_DIR / "ui" / "index_v2.html"
@@ -54,23 +55,54 @@ def expire():
 
 
 def _batch(files, settings):
+    invalid_input = "Unsupported, invalid or oversized file."
+    processing_failed = "Processing or verification failed. No output released."
     mapping = {}
+    preview_mappings = pipeline._preview_mappings(settings["level"], settings["preview"])
+    prepare_batch = settings["level"] >= 3 or bool(preview_mappings)
+    prepared = {}
+    failures = {}
+    if prepare_batch:
+        # Reserve original values from every readable input before the first
+        # synthetic value is generated or published.
+        for i, (name, data) in enumerate(files):
+            try:
+                prepared[i] = pipeline._prepare(
+                    data, name, level=settings["level"], enabled_types=settings["enabled_types"],
+                    rules=settings["rules"], mappings=(mapping, *preview_mappings.values()),
+                )
+            except GateError:
+                failures[i] = invalid_input
+            except Exception:
+                failures[i] = processing_failed
+
     previous = None
     total = 0
     for i, (name, data) in enumerate(files):
         yield i, {"status": "running"}, None
+        if i in failures:
+            yield i, {"status": "failed", "error": failures[i]}, None
+            continue
         try:
-            result = pipeline.process(data, name, mapping=mapping,
-                                      previous_chain_hash=previous, **settings)
+            if prepare_batch:
+                result = pipeline._process_prepared(
+                    prepared.pop(i), mapping=mapping, preview_mappings=preview_mappings,
+                    previous_chain_hash=previous, **settings,
+                )
+            else:
+                result = pipeline.process(data, name, mapping=mapping,
+                                          previous_chain_hash=previous, **settings)
             total += len(result.data)
             if total > MAX_OUTPUT:
                 raise ValueError("Output limit exceeded")
             previous = result.report["signed_hash"] or None
         except GateError:
-            yield i, {"status": "failed", "error": "Unsupported, invalid or oversized file."}, None
+            yield i, {"status": "failed", "error": invalid_input}, None
+        except OversizedPDFRedaction:
+            yield i, {"status": "failed", "error": "A detection covered nearly an entire PDF page. No output released."}, None
         except Exception:
             # Parser, model and OS exceptions may contain document fragments.
-            yield i, {"status": "failed", "error": "Processing or verification failed. No output released."}, None
+            yield i, {"status": "failed", "error": processing_failed}, None
         else:
             report = result.report
             count = report["residual_risk"]

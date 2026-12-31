@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import io
 import sys
+from importlib import import_module
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -35,6 +37,13 @@ from redact.extract.ocr import (
 )
 from redact.extract.pdf import to_normalized as pdf_to_normalized
 from redact.extract.text import to_normalized as text_to_normalized
+
+
+def _mock_predictions(monkeypatch, results):
+    monkeypatch.setattr(
+        import_module("redact.extract.ocr"), "get_ocr_engine",
+        lambda: SimpleNamespace(predict=lambda *args, **kwargs: results),
+    )
 
 
 def _create_synthetic_image(text: str = "SAMPLE DUMMY 12345") -> np.ndarray:
@@ -84,6 +93,55 @@ def test_fallback_word_splitter():
     assert _split_line_into_words("   ", box, 1.0, 0) == []
 
 
+@pytest.mark.parametrize("payload", [
+    None,
+    {"res": {}},
+    {"res": {"rec_texts": []}},
+    {"res": {"rec_texts": [], "rec_boxes": [[1, 1, 20, 20]]}},
+    {"res": {"rec_texts": ["SAMPLE"], "rec_boxes": []}},
+    {"res": {"rec_texts": ["SAMPLE"], "rec_boxes": [[5, 5, 5, 20]]}},
+    {"res": {"rec_texts": ["SAMPLE"], "rec_boxes": [[500, 5, 520, 20]]}},
+    {"res": {"rec_texts": ["SAMPLE"], "rec_boxes": [[5, 5, float("nan"), 20]]}},
+    {"res": {"rec_texts": ["SAMPLE TEXT"],
+             "text_word": [["SAMPLE", "TEXT"]], "text_word_boxes": [[[1, 1, 20, 20]]]}},
+])
+def test_ocr_rejects_incomplete_predictions(monkeypatch, payload):
+    results = [] if payload is None else [SimpleNamespace(json=payload)]
+    _mock_predictions(monkeypatch, results)
+    with pytest.raises(ValueError, match="Incomplete or invalid OCR prediction"):
+        ocr(_create_synthetic_image())
+
+
+def test_ocr_accepts_blank_prediction(monkeypatch):
+    result = {"rec_texts": [], "rec_scores": [], "rec_boxes": [], "rec_polys": [],
+              "text_word": [], "text_word_boxes": []}
+    _mock_predictions(monkeypatch, [SimpleNamespace(json={"res": result})])
+    assert ocr(np.full((100, 450, 3), 255, np.uint8)) == []
+
+
+def test_ocr_preserves_complete_native_lines_and_recovers_incomplete_lines(monkeypatch):
+    result = {
+        "rec_texts": ["SAMPLE", "KEY: TEXT", "FINAL LINE"],
+        "rec_scores": [0.95, 0.97, 0.99],
+        "rec_boxes": [[10, 5, 80, 20], [10, 30, 160, 45], [10, 50, 160, 65]],
+        "text_word": [["SAMPLE"], ["KEY", "TEXT"], ["FINAL", "LINE"]],
+        "text_word_boxes": [[[15, 5, 75, 20]], [[10, 30, 40, 45], [50, 30, 160, 45]],
+                            [[10, 50, 60, 65]]],
+    }
+    _mock_predictions(monkeypatch, [SimpleNamespace(json={"res": result})])
+    words = ocr(_create_synthetic_image(), page=2, region=(5, 10, 300, 100))
+    assert [word.text for word in words] == ["SAMPLE", "KEY:", "TEXT", "FINAL", "LINE"]
+    assert (words[0].x, words[0].y, words[0].w, words[0].h) == (20, 15, 60, 15)
+    assert (words[1].x, words[1].y, words[1].conf, words[1].page) == (15, 40, 0.97, 2)
+    assert (words[3].x, words[3].y, words[3].conf, words[3].page) == (15, 60, 0.99, 2)
+
+
+def test_ocr_preserves_polygon_fallback(monkeypatch):
+    result = {"rec_texts": ["SAMPLE"], "rec_polys": [[[10, 5], [80, 5], [80, 20], [10, 20]]]}
+    _mock_predictions(monkeypatch, [SimpleNamespace(json={"res": result})])
+    assert ocr(_create_synthetic_image()) == [Word("SAMPLE", 10, 5, 70, 15, 1.0)]
+
+
 def test_words_to_normalized():
     w1 = Word(text="Jane", x=10, y=20, w=40, h=20, conf=0.99, page=0)
     w2 = Word(text="Smith", x=60, y=20, w=50, h=20, conf=0.98, page=0)
@@ -101,6 +159,7 @@ def test_words_to_normalized():
 
 
 def test_ocr_numpy_array():
+    assert ocr(np.full((100, 450, 3), 255, np.uint8)) == []
     img = _create_synthetic_image("TESTING OCR")
     words = ocr(img)
     assert len(words) >= 1

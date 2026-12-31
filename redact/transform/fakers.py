@@ -82,6 +82,8 @@ _PATTERNS = {
     T.VEHICLE_REG: "KA01??####",
     T.ABHA_ID: "91############",
     T.USN: "1??24CS###",
+    T.STUDENT_ID: "S-########",
+    T.MEDICAL_RECORD_ID: "M-########",
     T.IFSC: "????0######",
     T.BANK_ACCOUNT: "1###########",
     T.CVV: "###",

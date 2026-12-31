@@ -69,13 +69,10 @@ def _session(mapping: dict) -> _Session:
 def reserve_originals(mapping: dict, values: Iterable[str]) -> None:
     """Reserve every detected value before processing a multi-cell or multi-file job."""
     session = _session(mapping)
-    for value in values:
-        digest = session.fingerprint(value)
-        if digest in session.generated:
-            # An unreserved later input coincides with an already issued value.
-            # Invalidate this job rather than silently returning a real identifier.
-            raise ValueError("Original collides with an issued replacement")
-        session.originals.add(digest)
+    digests = {session.fingerprint(value) for value in values}
+    if not session.generated.isdisjoint(digests):
+        raise ValueError("Original collides with an issued replacement")
+    session.originals.update(digests)
 
 
 def is_generated(mapping: dict, value: str) -> bool:

@@ -26,6 +26,7 @@ COPY --chown=10001:10001 redact/ redact/
 COPY --chown=10001:10001 app/ app/
 COPY --chown=10001:10001 ui/ ui/
 COPY --chown=10001:10001 server.py .
+RUN install -d -m 0700 /home/redact/outputs
 ENV REDACT_OFFLINE=1 HF_HUB_OFFLINE=1 REDACT_BIND=0.0.0.0 REDACT_OUTPUT_DIR=/home/redact/outputs
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

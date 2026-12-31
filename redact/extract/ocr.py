@@ -29,6 +29,7 @@ from redact.entity import NormalizedDoc, Word
 os.environ["PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK"] = "True"
 
 _OCR_ENGINE = None
+_INVALID_PREDICTION = "Incomplete or invalid OCR prediction"
 
 
 def get_ocr_engine(lang: str = "en"):
@@ -84,21 +85,29 @@ def _to_numpy_image(image: str | Path | bytes | Image.Image | np.ndarray) -> np.
 
 def _box_to_xywh(box: Sequence[Any]) -> tuple[int, int, int, int]:
     """Convert 4-point polygon [[x1,y1],[x2,y2],[x3,y3],[x4,y4]] or 4-value [x1,y1,x2,y2] to (x, y, w, h)."""
-    if len(box) == 4 and all(isinstance(v, (int, float, np.integer, np.floating)) for v in box):
-        x1, y1, x2, y2 = box
-        x = int(round(min(x1, x2)))
-        y = int(round(min(y1, y2)))
-        w = max(1, int(round(abs(x2 - x1))))
-        h = max(1, int(round(abs(y2 - y1))))
-        return x, y, w, h
+    try:
+        points = np.asarray(box)
+    except ValueError:
+        raise ValueError(_INVALID_PREDICTION) from None
+    if (points.shape not in {(4,), (4, 2)} or points.dtype.kind not in "iuf"
+            or not np.isfinite(points).all()):
+        raise ValueError(_INVALID_PREDICTION)
+    points = points.reshape(-1, 2)
+    left, top = points.min(axis=0)
+    right, bottom = points.max(axis=0)
+    if right <= left or bottom <= top:
+        raise ValueError(_INVALID_PREDICTION)
+    x, y = int(np.floor(left)), int(np.floor(top))
+    return x, y, int(np.ceil(right)) - x, int(np.ceil(bottom)) - y
 
-    xs = [p[0] for p in box]
-    ys = [p[1] for p in box]
-    x = int(round(min(xs)))
-    y = int(round(min(ys)))
-    w = max(1, int(round(max(xs) - min(xs))))
-    h = max(1, int(round(max(ys) - min(ys))))
-    return x, y, w, h
+
+def _image_box(box: Sequence[Any], width: int, height: int) -> tuple[int, int, int, int]:
+    x, y, w, h = _box_to_xywh(box)
+    left, top = max(x, 0), max(y, 0)
+    right, bottom = min(x + w, width), min(y + h, height)
+    if right <= left or bottom <= top:
+        raise ValueError(_INVALID_PREDICTION)
+    return left, top, right, bottom
 
 
 def _split_line_into_words(
@@ -122,16 +131,47 @@ def _split_line_into_words(
     curr_idx = 0
 
     for word in raw_words:
-        w_start = line_text.find(word, curr_idx)
-        if w_start == -1:
-            w_start = curr_idx
+        w_start = line_text.index(word, curr_idx)
         w_end = w_start + len(word)
         curr_idx = w_end
 
-        wx = x + int(round(w * (w_start / total_len)))
-        ww = max(1, int(round(w * (len(word) / total_len))))
-        words.append(Word(text=word, x=wx, y=y, w=ww, h=h, conf=conf, page=page))
+        left = w * w_start // total_len
+        right = (w * w_end + total_len - 1) // total_len
+        words.append(Word(text=word, x=x + left, y=y, w=right - left, h=h, conf=conf, page=page))
 
+    return words
+
+
+def _prediction(results) -> dict:
+    # An ndarray input produces exactly one result, including for a blank image.
+    if not isinstance(results, (list, tuple)) or len(results) != 1:
+        raise ValueError(_INVALID_PREDICTION)
+    data = getattr(results[0], "json", None)
+    data = data() if callable(data) else data
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except ValueError:
+            raise ValueError(_INVALID_PREDICTION) from None
+    res = data.get("res", data) if isinstance(data, dict) else None
+    if (not isinstance(res, dict) or "rec_texts" not in res
+            or not {"rec_boxes", "rec_polys", "text_word_boxes"}.intersection(res)):
+        raise ValueError(_INVALID_PREDICTION)
+    return res
+
+
+def _native_words(text, tokens, boxes, conf, page, width, height) -> list[Word]:
+    if len(tokens) != len(boxes) or "".join(text.split()) != "".join("".join(tokens).split()):
+        return []
+
+    words = []
+    for token, box in zip(tokens, boxes):
+        if token.strip():
+            try:
+                left, top, right, bottom = _image_box(box, width, height)
+            except ValueError:
+                return []
+            words.append(Word(token.strip(), left, top, right - left, bottom - top, conf, page))
     return words
 
 
@@ -151,6 +191,9 @@ def ocr(
 
     Returns:
         list[Word]: Word objects containing text, bounding box (x, y, w, h), confidence and page.
+
+    Raises:
+        ValueError: OCR returned an incomplete prediction or recognized text without usable geometry.
     """
     img_np = _to_numpy_image(image)
 
@@ -169,62 +212,52 @@ def ocr(
             offset_y = ry1
 
     engine = get_ocr_engine()
-    results = engine.predict(img_np, return_word_box=True)
+    res = _prediction(engine.predict(img_np, return_word_box=True))
+    rec_texts = res["rec_texts"]
+    rec_scores = res.get("rec_scores", [])
+    rec_boxes = res.get("rec_boxes", [])
+    rec_polys = res.get("rec_polys", [])
+    text_word = res.get("text_word", [])
+    text_word_boxes = res.get("text_word_boxes", [])
+    fields = (rec_scores, rec_boxes, rec_polys, text_word, text_word_boxes)
+    if (not isinstance(rec_texts, list) or not all(isinstance(t, str) for t in rec_texts)
+            or any(not isinstance(field, list) or len(field) not in {0, len(rec_texts)}
+                   for field in fields)):
+        raise ValueError(_INVALID_PREDICTION)
 
+    height, width = img_np.shape[:2]
     words: list[Word] = []
+    for idx, text in enumerate(rec_texts):
+        tokens = text_word[idx] if text_word else []
+        boxes = text_word_boxes[idx] if text_word_boxes else []
+        if (not isinstance(tokens, list) or not all(isinstance(t, str) for t in tokens)
+                or not isinstance(boxes, list)):
+            raise ValueError(_INVALID_PREDICTION)
+        if not text.strip():
+            if any(token.strip() for token in tokens):
+                raise ValueError(_INVALID_PREDICTION)
+            continue
+        conf = rec_scores[idx] if rec_scores else 1.0
+        if not isinstance(conf, (int, float)) or not 0 <= conf <= 1:
+            raise ValueError(_INVALID_PREDICTION)
 
-    for page_res in results:
-        data = page_res.json() if callable(getattr(page_res, "json", None)) else page_res.json
-        if isinstance(data, str):
-            data = json.loads(data)
-
-        res = data.get("res", data) if isinstance(data, dict) else {}
-
-        rec_texts = res.get("rec_texts", [])
-        rec_boxes = res.get("rec_boxes", [])
-        rec_scores = res.get("rec_scores", [])
-        text_word = res.get("text_word", [])
-        text_word_boxes = res.get("text_word_boxes", [])
-
-        has_native_words = bool(text_word and text_word_boxes)
-
-        if has_native_words:
-            for line_idx, line_tokens in enumerate(text_word):
-                line_boxes = text_word_boxes[line_idx] if line_idx < len(text_word_boxes) else []
-                conf = float(rec_scores[line_idx]) if line_idx < len(rec_scores) else 1.0
-
-                for token_idx, token_text in enumerate(line_tokens):
-                    clean_text = token_text.strip()
-                    if not clean_text:
-                        continue  # Skip spaces and empty tokens
-
-                    if token_idx < len(line_boxes):
-                        t_box = line_boxes[token_idx]
-                        x, y, w, h = _box_to_xywh(t_box)
-                        words.append(
-                            Word(
-                                text=clean_text,
-                                x=x + offset_x,
-                                y=y + offset_y,
-                                w=w,
-                                h=h,
-                                conf=conf,
-                                page=page,
-                            )
-                        )
-        else:
-            # Fallback when native word boxes are not returned
-            for line_idx, line_text in enumerate(rec_texts):
-                if not line_text.strip():
+        line_words = _native_words(text, tokens, boxes, conf, page, width, height)
+        if not line_words:
+            for geometry in (rec_boxes, rec_polys):
+                if not geometry:
                     continue
-                box = rec_boxes[line_idx] if line_idx < len(rec_boxes) else [0, 0, 1, 1]
-                conf = float(rec_scores[line_idx]) if line_idx < len(rec_scores) else 1.0
-                line_words = _split_line_into_words(line_text, box, conf, page)
-                for w in line_words:
-                    w.x += offset_x
-                    w.y += offset_y
-                    words.append(w)
-
+                try:
+                    line_box = _image_box(geometry[idx], width, height)
+                except ValueError:
+                    continue
+                line_words = _split_line_into_words(text, line_box, conf, page)
+                break
+        if not line_words:
+            raise ValueError(_INVALID_PREDICTION)
+        for word in line_words:
+            word.x += offset_x
+            word.y += offset_y
+        words.extend(line_words)
     return words
 
 

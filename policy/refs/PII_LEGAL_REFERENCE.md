@@ -1,9 +1,8 @@
 # RE-DACT: PII Legal Reference
 
-> This document maps **Indian law** to our detector entity types.
-> It is the human policy decision layer referenced in AGENTS.md §6.
+> This document records the legal sources that informed the project taxonomy. The [policy table](../../redact/policy/policy.py) defines the implemented categories and levels. This reference does not establish legal compliance.
 > The two primary laws are:
-> 1. **DPDP Act 2023** — `policy/refs/DPDP_Act_2023_Official_Gazette.pdf` (the lawsonpii.pdf you added)
+> 1. **DPDP Act 2023** — Gazette of India, 11 August 2023
 > 2. **IT (SPDI) Rules 2011** — Rule 3, under Information Technology Act 2000
 
 ---
@@ -19,12 +18,12 @@ No subcategories of "sensitive" vs "normal" — the DPDP Act treats ALL personal
 
 **§2(c) — "Child"**
 > Any individual who has **not completed 18 years** of age.
-> → `AGE_MINOR` type must always be treated as **highest risk**, regardless of level.
+> The policy recognizes `AGE_MINOR` at L2 and above.
 
 **§9 — Children / Persons with Disability**
 > Processing data of a child requires **verifiable parental consent**.
 > No tracking, behavioural monitoring, or targeted advertising at children.
-> → Any `AGE_MINOR` entity triggers a warning in our verify/report step.
+> Reports count detected categories. The app does not obtain or verify consent.
 
 **§15(c) — Duties of Data Principal (explicitly lists PII categories)**
 > Must not suppress material information when providing:
@@ -92,7 +91,8 @@ The older law (pre-DPDP) is still relevant because it **explicitly enumerates** 
 | `MAC_ADDRESS` | DPDP §2(t) | MAC address (device identifier) |
 | `IMEI` | DPDP §2(t) | Device IMEI |
 | `[PHOTO]` | IT Rules Rule 3(vi) biometric | Face/portrait in document |
-| `[QR]` | IT Rules Rule 3(vi) biometric | QR code (may encode Aadhaar biometric) |
+| `[QR]` | Project visual policy | QR code that may encode identifying data |
+| `[BARCODE]` | Project visual policy | Detected linear barcode that may encode identifying data |
 
 ### L2 — Quasi-Identifiers + Sensitive Attributes
 *DPDP §2(t) (identifiable by combination) + IT Rules Rule 3(iii)(iv)(v)*
@@ -124,12 +124,13 @@ The older law (pre-DPDP) is still relevant because it **explicitly enumerates** 
 | `ORGANIZATION` | DPDP §2(t) | Employer / institution name |
 
 ### L4 — Everything (Synthetic replacement)
-All of the above types, fully synthesised with realistic fake values.
+The level covers the categories above. Selected text gets synthetic replacements when available. Media pipelines cover or remove the selected regions.
 
 ---
 
-## What DPDP 2023 Does NOT Cover (but we redact anyway)
-These are not in DPDP 2023 but are real PII in Indian context:
+## Examples included in the project taxonomy
+
+These examples can carry or link to identifying information:
 
 | Entity | Why we include |
 |---|---|
@@ -141,12 +142,10 @@ These are not in DPDP 2023 but are real PII in Indian context:
 ---
 
 ## References
-1. **lawsonpii.pdf** = `policy/refs/DPDP_Act_2023_Official_Gazette.pdf`
-   — The Digital Personal Data Protection Act, 2023 (No. 22 of 2023), Gazette of India, 11 August 2023
+1. The Digital Personal Data Protection Act, 2023 (No. 22 of 2023), Gazette of India, 11 August 2023.
 2. **IT (SPDI) Rules 2011** — Rule 3, Information Technology (Reasonable Security Practices and Procedures and Sensitive Personal Data or Information) Rules, 2011, under IT Act 2000 §43A (since repealed by DPDP §44(2)(a), but categories remain relevant)
 3. **Aadhaar Act 2016** — §29 prohibits publishing Aadhaar number
-4. **DPDP Draft Rules 2025** (expected) — will add specific rules for children's data, consent managers
 
 ---
 
-*Last updated: 2026-11-17 | Maintainer: Ganapati branch*
+*Original reference prepared on the Ganapati branch.*

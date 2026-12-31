@@ -1,4 +1,6 @@
 """Synthetic image / PDF regression checks. No user documents or network."""
+import re
+
 import cv2
 import numpy as np
 import pymupdf
@@ -71,6 +73,34 @@ def test_scanned_pdf_with_native_number_uses_full_ocr(monkeypatch):
         assert check[0].get_pixmap().pixel(35, 35) == (0, 0, 0)
 
 
+def test_rotated_pdf_shares_contiguous_bgr_raster(monkeypatch):
+    images = []
+
+    def capture(image, page):
+        images.append(image)
+        return []
+
+    monkeypatch.setattr(pdf, "ocr", capture)
+    monkeypatch.setattr(pdf, "detect_visual_pii", capture)
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=67, height=41)
+        pixels = np.full((41, 67, 3), (255, 0, 0), dtype=np.uint8)
+        page.insert_image(page.rect, stream=_png(pixels))
+        page.draw_rect(pymupdf.Rect(4, 5, 24, 16), color=None, fill=(1, 0, 0), fill_opacity=.5)
+        page.set_rotation(90)
+        data = doc.tobytes()
+
+    plan = route(data, "sample.pdf")
+    with pymupdf.open(stream=data, filetype="pdf") as doc:
+        png = doc[0].get_pixmap(dpi=plan.ocr_dpi, annots=False).tobytes("png")
+    expected = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
+
+    pdf.to_normalized(data, plan)
+    assert len(images) == 2 and images[0] is images[1]
+    assert images[0].flags.c_contiguous
+    np.testing.assert_array_equal(images[0], expected)
+
+
 def test_pdf_strips_auxiliary_data_and_rotated_text():
     with pymupdf.open() as doc:
         page = doc.new_page(width=390, height=130)
@@ -99,6 +129,81 @@ def test_pdf_strips_auxiliary_data_and_rotated_text():
         assert not list(page.annots()) and not list(page.widgets())
         assert "marker" not in page.get_text()
         assert "Keep" in page.get_text()
+
+
+@pytest.mark.parametrize("scanned", [False, True])
+def test_pdf_level_four_removes_original_and_writes_synthetic_text(monkeypatch, scanned):
+    from redact import media, pipeline
+    from redact.detect.regex_rules import find
+    from redact.transform import fakers
+
+    monkeypatch.setattr(media, "detect", lambda text, **_: find(text))
+    monkeypatch.setattr(fakers, "generate", lambda fake, kind: "M-72845")
+    original = "RECORD-124563"
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=400, height=150)
+        if scanned:
+            pixels = np.full((150, 400), 240, np.uint8)
+            cv2.putText(pixels, original, (75, 60), cv2.FONT_HERSHEY_SIMPLEX, .65, 0, 2)
+            page.insert_image(page.rect, stream=_png(pixels))
+            def scan(image, page):
+                scale = 300 / 72
+                crop = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+                if (crop[round(43 * scale):round(56 * scale), round(80 * scale):round(185 * scale)] < 60).any():
+                    return [Word("MRN:", 45, 185, 80, 55, 1, page), Word(original, 306, 181, 646, 85, 1, page)]
+                return []
+            monkeypatch.setattr(pdf, "ocr", scan)
+        else:
+            page.insert_text((15, 60), f"MRN: {original}", fontsize=14)
+        page.insert_text((15, 110), "Layout sentinel")
+        data = doc.tobytes()
+
+    output = pipeline.process(data, "fixture.pdf", level=4, enabled_types={"MEDICAL_RECORD_ID"})
+    with pymupdf.open(stream=output.data, filetype="pdf") as result:
+        text = result[0].get_text()
+        assert original not in text
+        assert "M-72845" in text and "Layout sentinel" in text
+        if scanned:
+            rendered = result[0].get_pixmap(clip=pymupdf.Rect(76, 42, 205, 54))
+            assert rendered.pixel(0, 0) == (255, 255, 255)
+    assert output.report["entities_by_type"] == {"MEDICAL_RECORD_ID": 1}
+    assert original not in str(output.report)
+
+
+def test_pdf_level_three_localizes_masks_on_marks_card(monkeypatch):
+    from redact import media, pipeline
+    from redact.detect.regex_rules import find
+
+    monkeypatch.setattr(media, "detect", lambda text, **_: find(text))
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=420, height=210)
+        page.draw_rect(page.rect, color=None, fill=(1, 1, .8))
+        page.insert_text((20, 30), "MATHEMATICS 92")
+        page.insert_text((20, 63), "Name of the Candidate")
+        page.insert_text((20, 83), "CASEY SAMPLE")
+        page.insert_text((20, 108), "Mother's Name: ROBIN SAMPLE")
+        page.insert_text((20, 135), "Roll No. 24-XS-019")
+        data = doc.tobytes()
+
+    result = pipeline.process(data, "fixture.pdf", level=3)
+    with pymupdf.open(stream=result.data, filetype="pdf") as out:
+        text = out[0].get_text()
+        assert "MATHEMATICS 92" in text
+        assert all(original not in text for original in ("CASEY", "ROBIN", "SAMPLE", "24-XS-019"))
+        assert out[0].get_pixmap().pixel(410, 190) == (255, 255, 204)
+    assert result.report["entities_by_type"] == {"PERSON": 2, "STUDENT_ID": 1}
+
+
+def test_pdf_rejects_page_sized_detection():
+    from redact.entity import NormalizedDoc
+
+    with pymupdf.open() as doc:
+        doc.new_page(width=300, height=200)
+        data = doc.tobytes()
+    text = "[QR]"
+    source = NormalizedDoc(text=text, spans=[(0, len(text), Word(text, 0, 0, 300, 200, 1))])
+    with pytest.raises(ValueError, match="too large"):
+        redact_pdf(data, [Entity(text, 0, len(text))], source)
 
 
 def test_image_reads_real_output_and_respects_visual_scope(monkeypatch):
@@ -223,3 +328,22 @@ def test_real_models_process_image_and_pdf():
         assert "sample@example.com" not in out[0].get_text()
     assert pdf.report["entities_by_type"].get("EMAIL", 0) >= 1
     assert pdf.report["residual_risk"] is not None
+
+
+def test_real_models_insert_synthetic_text_into_scanned_pdf():
+    from redact.pipeline import process
+
+    original = "RX-49128"
+    canvas = np.full((180, 800, 3), 255, np.uint8)
+    cv2.putText(canvas, f"MRN: {original}", (28, 85), cv2.FONT_HERSHEY_SIMPLEX,
+                1.55, (0, 0, 0), 3, cv2.LINE_AA)
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=400, height=90)
+        page.insert_image(page.rect, stream=_png(canvas))
+        raw = doc.tobytes()
+    result = process(raw, "fixture.pdf", level=4, enabled_types={"MEDICAL_RECORD_ID"})
+    assert result.report["entities_by_type"].get("MEDICAL_RECORD_ID", 0) >= 1
+    with pymupdf.open(stream=result.data, filetype="pdf") as doc:
+        assert re.search(r"M-\d{8}", doc[0].get_text())
+        words = pdf.ocr(doc[0].get_pixmap(dpi=300).tobytes("png"))
+        assert original not in "".join(word.text for word in words)

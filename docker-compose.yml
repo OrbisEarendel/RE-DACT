@@ -20,8 +20,9 @@ services:
       REDACT_JOB_TTL: ${REDACT_JOB_TTL:-900}
       REDACT_ALLOWED_EXT: ${REDACT_ALLOWED_EXT:-txt,log,json,csv,tsv,xlsx,pdf,png,jpg,jpeg,mp4}
     volumes:
-      - ./outputs:/home/redact/outputs
-    networks: [offline]
+      - outputs:/home/redact/outputs
 networks:
-  offline:
-    internal: true
+  default:
+    internal: ${REDACT_DOCKER_INTERNAL:-false}
+volumes:
+  outputs:

@@ -4,6 +4,8 @@ from __future__ import annotations
 from math import ceil, floor
 from pathlib import Path
 
+import cv2
+import numpy as np
 import pymupdf
 
 from redact.entity import NormalizedDoc, Word
@@ -43,8 +45,10 @@ def _page_words(page: pymupdf.Page, dpi: int, needs_ocr: bool) -> list[Word]:
     """Map raster coordinates into the same unrotated PDF space as get_text."""
     if ceil(page.rect.width * dpi / 72) * ceil(page.rect.height * dpi / 72) > GateConfig().max_pixels:
         raise InputTooLarge("PDF page exceeds the rendering limit.")
-    pixmap = page.get_pixmap(dpi=dpi, annots=False)
-    image = pixmap.tobytes("png")
+    pixmap = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False, annots=False)
+    rgb = np.ndarray((pixmap.height, pixmap.width, 3), dtype=np.uint8,
+                     buffer=pixmap.samples_mv, strides=(pixmap.stride, 3, 1))
+    image = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
     # A route with no regions means the whole page, even with a native text
     # layer. Scan the whole raster also for mixed pages so no image is clipped
     # at a region boundary, or lost after rotation.
